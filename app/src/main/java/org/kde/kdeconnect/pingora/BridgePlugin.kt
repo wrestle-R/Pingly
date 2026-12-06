@@ -38,7 +38,7 @@ class BridgePlugin : Plugin() {
     )
 
     internal val clipboard by lazy { ClipboardTransfer(context, this) }
-    val supportsDesktopScreenshots get() = remotePolicy.optBoolean("desktop_screenshots", false)
+    internal val clipboardImageSupport get() = ClipboardImageSupport.fromPolicy(remotePolicy)
     val supportsClipboardReceipts get() = remotePolicy.optBoolean("clipboard_receipts")
     val clipboardImageLimit get() = remotePolicy.optInt("clipboard_image_limit", ClipboardTransfer.LEGACY_IMAGE_LIMIT)
         .coerceIn(ClipboardTransfer.LEGACY_IMAGE_LIMIT, ClipboardTransfer.MAX_IMAGE)

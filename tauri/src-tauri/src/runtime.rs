@@ -399,9 +399,7 @@ impl Runtime {
                 "enabled": policy.enabled,
                 "paused": policy.paused,
                 "clipboard_receipts": true,
-                // Headless servers must never be automatic screenshot destinations.
-                "desktop_screenshots": ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|key|
-                    std::env::var(key).is_ok_and(|value| !value.trim().is_empty())),
+                "desktop_screenshots": desktop_clipboard_session(),
                 "clipboard_image_limit": MAX_IMAGE,
                 "tailscale_address": tailscale_address,
             }),
@@ -653,6 +651,9 @@ impl Runtime {
         let fail = || Some(json!({"receipt":receipt,"result":"failed"}));
         if !self.permitted(id, Feature::Clipboard) {
             return fail();
+        }
+        if !desktop_clipboard_session() {
+            return Some(json!({"receipt":receipt,"result":"failed","reason":"headless"}));
         }
         let mut live = self.live.lock().ok()?;
         if kind == "clipboard_image" {
@@ -1248,6 +1249,12 @@ impl Runtime {
     }
 }
 // Each supported desktop needs an observed lock adapter; an absent adapter hides content.
+fn desktop_clipboard_session() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
+}
+
 pub(crate) fn unlocked() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()

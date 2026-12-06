@@ -18,6 +18,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import org.json.JSONObject
+import org.junit.Assert.assertThrows
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [23])
@@ -120,6 +122,45 @@ class ClipboardTransferTest {
         }
     }
 
+    @Test
+    fun `headless receiver blocks declared images before opening the provider`() {
+        val clip = ClipData("Screenshot", arrayOf("image/png"), ClipData.Item(Uri.parse("content://clipboard/capture")))
+        val error = assertThrows(ClipboardImageBlocked::class.java) {
+            ClipboardTransfer.readPayload(
+                mockk(), clip, ClipboardTransfer.MAX_IMAGE,
+                imageSupport = ClipboardImageSupport.fromPolicy(JSONObject().put("desktop_screenshots", false)),
+            )
+        }
+        assertEquals("Images need a desktop session", error.status)
+    }
+
+    @Test
+    fun `older receiver blocks copied PNG even when provider calls it generic content`() {
+        val uri = Uri.parse("content://clipboard/capture")
+        val clip = ClipData("Capture", arrayOf("application/octet-stream"), ClipData.Item(uri))
+        val resolver = mockk<ContentResolver> {
+            every { openInputStream(uri) } returns ByteArrayInputStream(screenshotPng)
+        }
+        val error = assertThrows(ClipboardImageBlocked::class.java) {
+            ClipboardTransfer.readPayload(
+                resolver, clip, ClipboardTransfer.MAX_IMAGE,
+                imageSupport = ClipboardImageSupport.fromPolicy(JSONObject().put("clipboard_receipts", true)),
+            )
+        }
+        assertEquals("Update laptop app for images", error.status)
+    }
+
+    @Test
+    fun `headless receiver keeps text and skips the configured screenshot folder`() {
+        val clip = ClipData.newPlainText("Text", "Synthetic clipboard text")
+        val payload = ClipboardTransfer.readPayload(
+            mockk(), clip, ClipboardTransfer.MAX_IMAGE,
+            screenshotFolder = Uri.parse("content://screenshots/tree/primary%3APictures%2FScreenshots"),
+            imageSupport = ClipboardImageSupport.fromPolicy(JSONObject().put("desktop_screenshots", false)),
+        )
+        assertEquals(ClipboardPayload.Text("Synthetic clipboard text"), payload)
+    }
+
     private val screenshotPng = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 42)
 
     private fun screenshotPayload(copiedAt: Long?, screenshotAt: Long, now: Long = 3000L, trashedAt: Long? = null): ClipboardPayload {
@@ -144,7 +185,12 @@ class ClipboardTransferTest {
             every { openInputStream(trash) } returns ByteArrayInputStream(screenshotPng.copyOf().apply { this[lastIndex] = 43 })
         }
 
-        return ClipboardTransfer.readPayload(resolver, clip, ClipboardTransfer.MAX_IMAGE, folder, now = now)
+        return ClipboardTransfer.readPayload(
+            resolver, clip, ClipboardTransfer.MAX_IMAGE, folder, now = now,
+            imageSupport = ClipboardImageSupport.fromPolicy(
+                JSONObject().put("desktop_screenshots", true).put("clipboard_receipts", true),
+            ),
+        )
     }
 
 }
