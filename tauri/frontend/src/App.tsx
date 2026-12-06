@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboardIcon,
   InboxIcon,
@@ -22,6 +22,7 @@ import {
   SidebarFooter,
   SidebarInset,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import {
   DropdownMenu,
@@ -133,6 +134,18 @@ function hidePrivateSnapshot(snapshot: FeatureSnapshot): FeatureSnapshot {
 }
 
 export default function App() {
+  return (
+    <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
+      <Workspace />
+    </SidebarProvider>
+  );
+}
+
+function Workspace() {
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const focusDestination = useRef(false);
   const [page, setPage] = useState("overview"),
     [query, setQuery] = useState(""),
     [settledQuery, setSettledQuery] = useState(""),
@@ -155,9 +168,16 @@ export default function App() {
   const connectedPeers = peers.error ? [] : list.filter((peer) => peer.paired && peer.reachable);
   const connected = connectedPeers.length;
   const identityLabels = deviceIdentityLabels(list.filter((peer) => peer.paired));
+  const navigate = (destination: string) => {
+    setPage(destination);
+    if (isMobile && openMobile) {
+      focusDestination.current = true;
+      setOpenMobile(false);
+    }
+  };
   const openSharing = (id: string) => {
     setSelectedPhone(id);
-    setPage("sharing");
+    navigate("sharing");
   };
   const refresh = () => {
     peers.refresh();
@@ -166,14 +186,18 @@ export default function App() {
     features.refresh();
   };
   return (
-    <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
-      <Sidebar>
+    <>
+      <Sidebar onMobileCloseAutoFocus={event => {
+        event.preventDefault();
+        (focusDestination.current ? heading.current : sidebarTrigger.current)?.focus();
+        focusDestination.current = false;
+      }}>
         <SidebarHeader className="p-4">
           <a
             href="#overview"
             onClick={(event) => {
               event.preventDefault();
-              setPage("overview");
+              navigate("overview");
             }}
             className="brand"
           >
@@ -190,7 +214,7 @@ export default function App() {
                     <SidebarMenuButton
                       isActive={page === item.id}
                       aria-current={page === item.id ? "page" : undefined}
-                      onClick={() => setPage(item.id)}
+                      onClick={() => navigate(item.id)}
                     >
                       <item.icon />
                       <span>{item.name}</span>
@@ -224,7 +248,7 @@ export default function App() {
       </Sidebar>
       <SidebarInset>
         <header className="workspace-topbar">
-          <SidebarTrigger />
+          <SidebarTrigger ref={sidebarTrigger} />
           <div className="connection-status ml-auto">
             <span className={connected ? "status-dot online" : "status-dot"} />
             <span>
@@ -236,7 +260,7 @@ export default function App() {
           </div>
         </header>
         <main className="workspace">
-          <h1 className="page-heading">{selected.name}</h1>
+          <h1 ref={heading} tabIndex={-1} className="page-heading">{selected.name}</h1>
           {page === "overview" && (
             <>
               <Devices
@@ -270,7 +294,7 @@ export default function App() {
               connectionError={peers.error}
               refresh={refresh}
               selectedPhone={selectedPhone}
-              onPairPhone={() => setPage("overview")}
+              onPairPhone={() => navigate("overview")}
             />
           )}
           {page === "calls" && <Calls />}
@@ -278,6 +302,6 @@ export default function App() {
 
         </main>
       </SidebarInset>
-    </SidebarProvider>
+    </>
   );
 }
