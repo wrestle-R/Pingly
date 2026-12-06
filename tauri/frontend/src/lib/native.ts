@@ -159,9 +159,10 @@ export function usePoll<T>(
   useEffect(() => {
     if (!enabled) return;
     let alive = true,
-      pending = false;
+      pending = false,
+      completed = false;
     const load = async () => {
-      if (pending || document.hidden) return;
+      if (pending || document.hidden || (interval === null && completed)) return;
       pending = true;
       try {
         const data = await invoke<T>(command, JSON.parse(key));
@@ -179,11 +180,12 @@ export function usePoll<T>(
         }
       } finally {
         pending = false;
+        completed = true;
       }
     };
     void load();
     const timer = interval === null ? undefined : setInterval(load, interval);
-    if (interval !== null) document.addEventListener("visibilitychange", load);
+    document.addEventListener("visibilitychange", load);
     return () => {
       alive = false;
       clearInterval(timer);

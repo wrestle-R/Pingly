@@ -182,17 +182,16 @@ fn clipboard_image_writer() -> Option<&'static str> {
     }
     // Forwarded X11 sessions use a TCP display. Let Xlib verify its address and
     // credentials within a deadline when the display utility is installed.
-    executable("/usr/bin/xdpyinfo")
-        .then(|| {
-            Command::new("/usr/bin/timeout")
-                .args(["--kill-after=1s", "1s", "/usr/bin/xdpyinfo"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        })
-        .unwrap_or(false)
+    if !executable("/usr/bin/xdpyinfo") {
+        return None;
+    }
+    Command::new("/usr/bin/timeout")
+        .args(["--kill-after=1s", "1s", "/usr/bin/xdpyinfo"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
         .then_some("/usr/bin/xclip")
 }
 
