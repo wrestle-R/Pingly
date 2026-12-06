@@ -19,15 +19,24 @@ object WidgetPreviews {
         SEND_FILE(FileSendWidget::class.java),
     }
 
-    private var registered = false
+    private val registered = mutableSetOf<Kind>()
 
+    @Synchronized
     fun register(context: Context) {
-        if (Build.VERSION.SDK_INT < 35 || registered) return
+        if (Build.VERSION.SDK_INT < 35 || registered.size == Kind.entries.size) return
         val manager = AppWidgetManager.getInstance(context)
-        registered = Kind.entries.map { kind ->
-            manager.setWidgetPreview(ComponentName(context, kind.provider),
-                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview(context, kind))
-        }.all { it }
+        Kind.entries.filterNot { it in registered }.forEach { kind ->
+            try {
+                if (manager.setWidgetPreview(
+                        ComponentName(context, kind.provider),
+                        AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, preview(context, kind),
+                    )) {
+                    registered.add(kind)
+                }
+            } catch (_: SecurityException) {
+                // Preview registration is optional. The launcher can still add the widget.
+            }
+        }
     }
 
     fun pin(context: Context, kind: Kind) {

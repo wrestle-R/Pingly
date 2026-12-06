@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
+import androidx.lifecycle.Lifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import org.kde.kdeconnect_tp.R
 
@@ -44,13 +45,15 @@ class WorkspaceFragment : Fragment() {
         destination = id
         val tag = "destination-$id"
         val transaction = childFragmentManager.beginTransaction()
-        childFragmentManager.fragments.forEach { transaction.hide(it).setMaxLifecycle(it, androidx.lifecycle.Lifecycle.State.CREATED) }
         val existing = childFragmentManager.findFragmentByTag(tag)
+        childFragmentManager.fragments.filter { it !== existing }.forEach {
+            transaction.hide(it).setMaxLifecycle(it, Lifecycle.State.STARTED)
+        }
         val fragment = existing ?: when(id) {
             2 -> InboxFragment()
             else -> SharingFragment().apply { arguments = Bundle().apply { putInt("page", if(id==3) 3 else 0); putString("peer", this@WorkspaceFragment.arguments?.getString("peer")) } }
         }
         if(existing==null) transaction.add(R.id.workspace_content, fragment, tag) else transaction.show(fragment)
-        transaction.setMaxLifecycle(fragment, androidx.lifecycle.Lifecycle.State.RESUMED).setPrimaryNavigationFragment(fragment).commitNow()
+        transaction.setMaxLifecycle(fragment, Lifecycle.State.RESUMED).setPrimaryNavigationFragment(fragment).commitNow()
     }
 }

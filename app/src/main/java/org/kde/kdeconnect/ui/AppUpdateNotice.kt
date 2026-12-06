@@ -2,9 +2,10 @@
 package org.kde.kdeconnect.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.telephony.TelephonyManager
-import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -35,7 +36,6 @@ internal class AppUpdateNotice(private val activity: MainActivity, appBar: AppBa
     private var staged: SignedUpdate.Staged? = null
     private var check: Job? = null
     private var installing = false
-    private var lastCheckedAt = 0L
 
     private val phonePermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) continueInstall() else retry(R.string.app_update_phone_permission)
@@ -54,17 +54,12 @@ internal class AppUpdateNotice(private val activity: MainActivity, appBar: AppBa
     }
 
     override fun onStart(owner: LifecycleOwner) {
-        if (check?.isActive == true || installing ||
-            (lastCheckedAt != 0L && android.os.SystemClock.elapsedRealtime() - lastCheckedAt < 60 * 60 * 1000L)) return
+        if (check?.isActive == true || installing) return
         check = activity.lifecycleScope.launch {
             try {
                 // Let the first screen settle before competing for network and disk.
                 delay(1500)
-                val found = withContext(Dispatchers.IO) {
-                    feed.check(context.packageName, SignedUpdate.installedVersion(context), SignedUpdate.publicKey(context))
-                }
-                lastCheckedAt = android.os.SystemClock.elapsedRealtime()
-                Log.d("AppUpdateNotice", if (found == null) "Public release offers no newer version" else "Verified newer public release")
+                val found = withContext(Dispatchers.IO) { checkRelease(context) }
                 if (installing || found == release) return@launch
                 release = found
                 staged?.file?.delete()
@@ -75,10 +70,14 @@ internal class AppUpdateNotice(private val activity: MainActivity, appBar: AppBa
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                lastCheckedAt = android.os.SystemClock.elapsedRealtime() - 55 * 60 * 1000L
-                // A failed background check should leave the app and any verified offer usable.
+                // Keep any verified offer usable if the check fails.
             }
         }
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        check?.cancel()
+        check = null
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
@@ -167,5 +166,29 @@ internal class AppUpdateNotice(private val activity: MainActivity, appBar: AppBa
     private fun showStatus(message: Int) {
         view.updateStatus.setText(message)
         view.updateStatus.isVisible = true
+    }
+
+    private companion object {
+        private data class CachedCheck(val release: SignedUpdate.Release?, val refreshAt: Long)
+
+        private var cachedCheck: CachedCheck? = null
+
+        @Synchronized
+        private fun checkRelease(context: Context): SignedUpdate.Release? {
+            val cached = cachedCheck
+            if (cached != null && SystemClock.elapsedRealtime() < cached.refreshAt) return cached.release
+            return try {
+                val found = AndroidReleaseFeed().check(
+                    context.packageName, SignedUpdate.installedVersion(context), SignedUpdate.publicKey(context),
+                )
+                cachedCheck = CachedCheck(found, SystemClock.elapsedRealtime() + 60 * 60 * 1000L)
+                found
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                cachedCheck = CachedCheck(cached?.release, SystemClock.elapsedRealtime() + 5 * 60 * 1000L)
+                cached?.release
+            }
+        }
     }
 }

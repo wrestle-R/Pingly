@@ -17,6 +17,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.google.android.material.R as MaterialR
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -144,10 +147,32 @@ class SharingFragment : Fragment() {
     override fun onViewCreated(view: View, state: Bundle?) {
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
     }
-    override fun onResume() { super.onResume(); org.kde.kdeconnect.pingora.PingoraNotificationListener.ensureConnected(requireContext()); if (content?.childCount == 0 || lastLiveState != liveState() || page == 3) render(); selectedPeer?.let {KdeConnect.getInstance().devices[it]?.getPlugin<BridgePlugin>()?.apply {if(canSend("battery")) send("battery_request",JSONObject());requestLaptopStatus()}}; handler.removeCallbacks(refreshStatus); handler.post(refreshStatus) }
-    override fun onPause() { handler.removeCallbacks(refreshStatus); super.onPause() }
+    override fun onResume() {
+        super.onResume()
+        if (content?.childCount == 0 || lastLiveState != liveState() || page == 3) render()
+        back.isEnabled = page == 2 || showActivity
+        if (page == 3) {
+            val context = requireContext().applicationContext
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) { WidgetPreviews.register(context) }
+            return
+        }
+        org.kde.kdeconnect.pingora.PingoraNotificationListener.ensureConnected(requireContext())
+        selectedPeer?.let { KdeConnect.getInstance().devices[it]?.getPlugin<BridgePlugin>() }?.apply {
+            if (laptopStatusAt == 0L || android.os.SystemClock.elapsedRealtime() - laptopStatusAt >= 30_000L) {
+                if (canSend("battery")) send("battery_request", JSONObject())
+                requestLaptopStatus()
+            }
+        }
+        handler.removeCallbacks(refreshStatus)
+        handler.post(refreshStatus)
+    }
+    override fun onPause() {
+        back.isEnabled = false
+        handler.removeCallbacks(refreshStatus)
+        super.onPause()
+    }
     private fun render() {
-        val context=requireContext(); val layout=content ?: return; back.isEnabled=page==2 || showActivity; layout.removeAllViews(); batteryLabel=null;telemetryLabel=null;syncLabel=null;profileButtons.clear()
+        val context=requireContext(); val layout=content ?: return; back.isEnabled=isResumed && (page==2 || showActivity); layout.removeAllViews(); connectionLabel=null; batteryLabel=null;telemetryLabel=null;syncLabel=null;profileButtons.clear()
         fun text(value:String, heading:Boolean=false): TextView {
             return TextView(context).apply {
                 text=value; textSize=if(heading) 20f else 15f
@@ -175,7 +200,6 @@ class SharingFragment : Fragment() {
         }
         lastLiveState=liveState()
         if(page==3) {
-        WidgetPreviews.register(context)
         if (devices.size > 1) button("Switch laptop") { chooseLaptop(devices) }
         val savedDevices=devices.filter {!it.isReachable}
         if(savedDevices.isNotEmpty()) button("Saved laptops (${savedDevices.size})") {
@@ -194,7 +218,7 @@ class SharingFragment : Fragment() {
                 .setAction(org.kde.kdeconnect.pingora.ClipboardSendActivity.CHOOSE_LAPTOP))
         }
         text("Screenshots", true)
-        text("Nothing OS saves screenshots without copying them. Allow your Screenshots folder so Send clipboard includes a capture from the last 10 minutes if it is newer than your copied item. Nothing is sent automatically.")
+        text("Choose your Screenshots folder to include a recent capture when you tap Send clipboard. The capture must be newer than your clipboard and taken within the last 10 minutes. Images require an updated Pingly app running in a desktop session.")
         button("Choose Screenshots folder") {
             screenshotPicker.launch(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3APictures%2FScreenshots"))
         }
