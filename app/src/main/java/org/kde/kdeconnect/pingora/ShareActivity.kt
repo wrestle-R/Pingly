@@ -39,10 +39,11 @@ class ShareActivity : AppCompatActivity() {
             val blocked = when {
                 laptop == null -> "Choose a clipboard laptop in Pingly Settings"
                 bridge?.isReady != true -> "Clipboard laptop is offline"
+                !bridge.canSend("clipboard") -> "Clipboard disabled"
                 else -> bridge.clipboardImageSupport.blockedStatus
             }
             layout.addView(Button(this).apply {
-                text = "Copy image to laptop clipboard"
+                this.text = "Copy image to laptop clipboard"
                 isEnabled = blocked == null
                 setOnClickListener { sendImageToClipboard(stream, status) }
             })

@@ -52,9 +52,13 @@ object DeviceHelper {
     fun getDeviceName(context: Context): String {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         preferences.getString(KEY_DEVICE_NAME_PREFERENCE, null)?.let { return it }
-        val systemName = try {
-            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
-        } catch (_: SecurityException) {
+        val systemName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            try {
+                Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+            } catch (_: SecurityException) {
+                null
+            }
+        } else {
             null
         }
         return sequenceOf(systemName, Build.MODEL)
