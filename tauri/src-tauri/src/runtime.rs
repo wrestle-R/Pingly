@@ -399,7 +399,7 @@ impl Runtime {
                 "enabled": policy.enabled,
                 "paused": policy.paused,
                 "clipboard_receipts": true,
-                "desktop_screenshots": desktop_clipboard_session(),
+                "desktop_screenshots": crate::system::supports_clipboard_images(),
                 "clipboard_image_limit": MAX_IMAGE,
                 "tailscale_address": tailscale_address,
             }),
@@ -652,7 +652,7 @@ impl Runtime {
         if !self.permitted(id, Feature::Clipboard) {
             return fail();
         }
-        if !desktop_clipboard_session() {
+        if kind == "clipboard_image" && !crate::system::supports_clipboard_images() {
             return Some(json!({"receipt":receipt,"result":"failed","reason":"headless"}));
         }
         let mut live = self.live.lock().ok()?;
@@ -1249,12 +1249,6 @@ impl Runtime {
     }
 }
 // Each supported desktop needs an observed lock adapter; an absent adapter hides content.
-fn desktop_clipboard_session() -> bool {
-    ["WAYLAND_DISPLAY", "DISPLAY"]
-        .iter()
-        .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
-}
-
 pub(crate) fn unlocked() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()

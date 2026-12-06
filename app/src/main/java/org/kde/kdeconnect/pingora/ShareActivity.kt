@@ -31,14 +31,25 @@ class ShareActivity : AppCompatActivity() {
             status.text = "Choose a file shared by another app."
             return
         }
-        if (stream != null && intent.type?.startsWith("image/") == true) {
-            layout.addView(Button(this).apply {
-                text = "Copy image to laptop clipboard"
-                setOnClickListener { sendImageToClipboard(stream, status) }
-            })
-        }
         val text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val devices = KdeConnect.getInstance().devices.values.filter { it.isPaired }
+        if (stream != null && intent.type?.startsWith("image/") == true) {
+            val laptop = clipboardLaptop(this, devices)
+            val bridge = laptop?.getPlugin<BridgePlugin>()
+            val blocked = when {
+                laptop == null -> "Choose a clipboard laptop in Pingly Settings"
+                bridge?.isReady != true -> "Clipboard laptop is offline"
+                else -> bridge.clipboardImageSupport.blockedStatus
+            }
+            layout.addView(Button(this).apply {
+                text = "Copy image to laptop clipboard"
+                isEnabled = blocked == null
+                setOnClickListener { sendImageToClipboard(stream, status) }
+            })
+            if (blocked != null) {
+                status.text = "$blocked. Choose a laptop below to send the image as a file."
+            }
+        }
         val labels = DeviceHelper.duplicateDeviceLabels(devices.associate { it.deviceId to it.name })
         for (device in devices) {
             layout.addView(Button(this).apply {
@@ -66,6 +77,7 @@ class ShareActivity : AppCompatActivity() {
             peer == null -> "Choose a clipboard laptop in Pingly Settings"
             bridge?.isReady != true -> "Clipboard laptop offline"
             !bridge.canSend("clipboard") -> "Clipboard disabled"
+            bridge.clipboardImageSupport.blockedStatus != null -> bridge.clipboardImageSupport.blockedStatus.orEmpty()
             bridge.clipboard.busy -> "Already sending"
             else -> {
                 val source = ClipData.newRawUri("Shared image", image)

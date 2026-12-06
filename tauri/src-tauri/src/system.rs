@@ -1,9 +1,13 @@
 use serde_json::{json, Value};
+use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
     fs,
     io::{Read, Write},
     net::Ipv4Addr,
+    os::unix::fs::PermissionsExt,
+    path::Path,
     process::{Command, Stdio},
+    time::Duration,
 };
 pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16_384;
 
@@ -133,13 +137,78 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
     }
     clipboard_write_bytes(text.as_bytes(), None)
 }
+fn local_socket_reachable(path: impl AsRef<Path>) -> bool {
+    SockAddr::unix(path)
+        .and_then(|addr| {
+            Socket::new(Domain::UNIX, Type::STREAM, None)?
+                .connect_timeout(&addr, Duration::from_millis(100))
+        })
+        .is_ok()
+}
+
+fn clipboard_image_writer() -> Option<&'static str> {
+    let executable = |program| {
+        fs::metadata(program)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty());
+    if executable("/usr/bin/wl-copy")
+        && wayland.is_some_and(|display| {
+            let display = Path::new(&display);
+            if display.is_absolute() {
+                return local_socket_reachable(display);
+            }
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .is_some_and(|dir| local_socket_reachable(Path::new(&dir).join(display)))
+        })
+    {
+        return Some("/usr/bin/wl-copy");
+    }
+    if !executable("/usr/bin/xclip") {
+        return None;
+    }
+    let display = std::env::var("DISPLAY").ok()?;
+    if let Some(local) = display
+        .strip_prefix(':')
+        .or_else(|| display.strip_prefix("unix:"))
+    {
+        let number = local.split('.').next()?;
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let path = format!("/tmp/.X11-unix/X{number}");
+        let live = local_socket_reachable(&path) || local_socket_reachable(format!("\0{path}"));
+        return live.then_some("/usr/bin/xclip");
+    }
+    // Forwarded X11 sessions use a TCP display. Let Xlib verify its address and
+    // credentials within a deadline when the display utility is installed.
+    executable("/usr/bin/xdpyinfo")
+        .then(|| {
+            Command::new("/usr/bin/timeout")
+                .args(["--kill-after=1s", "1s", "/usr/bin/xdpyinfo"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .unwrap_or(false)
+        .then_some("/usr/bin/xclip")
+}
+
+pub fn supports_clipboard_images() -> bool {
+    clipboard_image_writer().is_some()
+}
+
 pub fn clipboard_write_bytes(bytes: &[u8], mime: Option<&str>) -> Result<(), String> {
-    let program = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    let program = if mime.is_some() {
+        clipboard_image_writer().ok_or("Images need an active desktop clipboard")?
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         "/usr/bin/wl-copy"
     } else {
         "/usr/bin/xclip"
     };
-    if !std::path::Path::new(program).is_file() {
+    if !Path::new(program).is_file() {
         return Err("Install wl-clipboard (Wayland) or xclip (X11), or copy text manually".into());
     }
     let mut command = Command::new("/usr/bin/timeout");
@@ -329,5 +398,24 @@ mod system_metrics_tests {
             Some((600 * 1024, 1000 * 1024))
         );
         assert!(memory_usage("MemTotal: 1 kB\nMemAvailable: 2 kB").is_none());
+    }
+}
+
+#[cfg(test)]
+mod clipboard_session_tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn clipboard_probe_distinguishes_live_socket_from_stale_socket_path() {
+        let path =
+            std::env::temp_dir().join(format!("pingly-clipboard-{}.sock", std::process::id()));
+        let socket = UnixListener::bind(&path).unwrap();
+        let reachable = local_socket_reachable(&path);
+        drop(socket);
+        let stale_reachable = local_socket_reachable(&path);
+        fs::remove_file(path).unwrap();
+        assert!(reachable);
+        assert!(!stale_reachable);
     }
 }
