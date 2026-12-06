@@ -297,7 +297,6 @@ dependencies {
     implementation(libs.android.smsmms)
     implementation(libs.logger)
 
-    implementation(libs.univocity.parsers)
 
     // Kotlin
     implementation(libs.kotlinx.coroutines.core)
