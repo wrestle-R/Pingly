@@ -2,6 +2,13 @@ name: Android validation
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - optimize-startup-20261206
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-validation.yml'
+      - 'docs/releases/tools/setup-sdk.py'
 
 permissions:
   contents: read
