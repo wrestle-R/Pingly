@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
@@ -122,24 +123,28 @@ fn ids(paired: bool) -> Result<Vec<String>, String> {
         if paired { "true" } else { "false" },
     ])?;
     let array = value["data"][0].as_array().ok_or("Invalid device list")?;
-    if array.len() > 32 {
-        return Err("Too many devices discovered. Narrow the network before pairing.".into());
-    }
-    array
-        .iter()
-        .map(|value| {
-            let id = value.as_str().ok_or("Invalid device identity")?;
-            if id.is_empty()
-                || id.len() > 128
-                || !id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-            {
-                return Err("Invalid device identity".into());
+    let mut seen = HashSet::new();
+    let mut ordered = Vec::new();
+    for value in array {
+        let id = value.as_str().ok_or("Invalid device identity")?;
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("Invalid device identity".into());
+        }
+        if seen.insert(id) {
+            if ordered.len() == 32 {
+                return Err(
+                    "Too many devices discovered. Narrow the network before pairing.".into(),
+                );
             }
-            Ok(id.to_owned())
-        })
-        .collect()
+            ordered.push(id.to_owned());
+        }
+    }
+    Ok(ordered)
 }
 pub fn paired_count() -> Option<usize> {
     ids(true).ok().map(|ids| ids.len())

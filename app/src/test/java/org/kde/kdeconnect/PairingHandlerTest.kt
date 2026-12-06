@@ -5,7 +5,11 @@
  */
 package org.kde.kdeconnect
 
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.slot
+import io.mockk.unmockkObject
 import io.mockk.verify
 import org.junit.Assert
 import org.junit.Test
@@ -46,10 +50,51 @@ class PairingHandlerTest {
         val device = mockk<Device>(relaxed = true)
         val handler = PairingHandler(device, mockk(relaxed = true), PairingHandler.PairState.NotPaired)
 
-        handler.acceptPairing()
+        Assert.assertFalse(handler.acceptPairing("12345678"))
 
         Assert.assertEquals(PairingHandler.PairState.NotPaired, handler.state)
         verify(exactly = 0) { device.sendPacket(any(), any()) }
+    }
+
+    @Test
+    fun anOutgoingRequestDoesNotApproveAnIncomingRequest() {
+        val device = mockk<Device>(relaxed = true)
+        val handler = PairingHandler(device, mockk(relaxed = true), PairingHandler.PairState.RequestedByPeer)
+
+        handler.requestPairing()
+
+        Assert.assertEquals(PairingHandler.PairState.RequestedByPeer, handler.state)
+        verify(exactly = 0) { device.sendPacket(any(), any()) }
+    }
+
+    @Test
+    fun approvalRequiresTheDisplayedCodeAndCannotRestoreCanceledTrust() {
+        val device = mockk<Device>(relaxed = true)
+        val callback = mockk<PairingHandler.PairingCallback>(relaxed = true)
+        val handler = PairingHandler(device, callback, PairingHandler.PairState.RequestedByPeer)
+        val delivery = slot<Device.SendPacketStatusCallback>()
+        every { device.isReachable } returns true
+        every { device.protocolVersion } returns 7
+        every { device.certificate } returns certB
+        every { device.sendPacket(any(), capture(delivery)) } returns Unit
+        mockkObject(SslHelper)
+        try {
+            every { SslHelper.certificate } returns certA
+            Assert.assertFalse(handler.acceptPairing("00000000"))
+            verify(exactly = 0) { device.sendPacket(any(), any()) }
+
+            val code = PairingHandler.getVerificationKeyV7(certA, certB)
+            Assert.assertTrue(handler.acceptPairing(code))
+            Assert.assertFalse(handler.acceptPairing(code))
+            verify(exactly = 1) { device.sendPacket(any(), any()) }
+
+            handler.cancelPairing()
+            delivery.captured.onSuccess()
+            Assert.assertEquals(PairingHandler.PairState.NotPaired, handler.state)
+            verify(exactly = 0) { callback.pairingSuccessful() }
+        } finally {
+            unmockkObject(SslHelper)
+        }
     }
 
     @Test

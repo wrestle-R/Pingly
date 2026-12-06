@@ -67,7 +67,7 @@ class TrustedNetworksActivity : BaseActivity<TrustedNetworkListBinding>() {
                 allowAllCheckBox.isChecked = true // Disable unchecking it
                 locationPermissionDialog = MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.location_permission_needed_title)
-                    .setMessage(R.string.location_permission_needed_desc)
+                    .setMessage(R.string.pingly_trusted_network_location_rationale)
                     .setPositiveButton(R.string.ok) { _, _ -> locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
                     .setNegativeButton(R.string.cancel, null)
                     .show()

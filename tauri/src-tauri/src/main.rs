@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tauri::{Manager, State};
 mod calls;
 mod clipboard_image;
-mod instabox_resume;
 mod model;
 mod native;
 mod observe;
@@ -213,6 +212,17 @@ async fn received_clipboard(state: State<'_, Arc<runtime::Runtime>>) -> Result<S
     tauri::async_runtime::spawn_blocking(move || state.clipboard())
         .await
         .map_err(|_| "Could not read clipboard")?
+}
+
+#[tauri::command]
+async fn send_clipboard(
+    state: State<'_, Arc<runtime::Runtime>>,
+    device_id: String,
+) -> Result<(), String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state.send_clipboard(&device_id))
+        .await
+        .map_err(|_| "Could not send the clipboard")?
 }
 
 #[tauri::command]
@@ -444,6 +454,7 @@ fn main() {
             feature_action,
             clear_history,
             received_clipboard,
+            send_clipboard,
             offer_file,
             open_received_link,
             diagnostics,

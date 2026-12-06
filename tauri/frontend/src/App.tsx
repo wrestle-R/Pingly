@@ -7,7 +7,6 @@ import {
   Settings2Icon,
   SunMoonIcon,
   ChevronDownIcon,
-  ShieldCheckIcon,
 } from "lucide-react";
 import {
   SidebarProvider,
@@ -34,7 +33,6 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Devices } from "@/components/devices";
 import { Sharing } from "@/components/sharing";
 import { Inbox } from "@/components/inbox";
@@ -42,6 +40,7 @@ import { Calls, Settings } from "@/components/settings";
 import { Panel, Message } from "@/components/common";
 import {
   usePoll,
+  deviceIdentityLabels,
   uniquePeers,
   type Peer,
   type FeatureSnapshot,
@@ -52,31 +51,26 @@ const pages = [
     id: "overview",
     name: "Devices",
     icon: LayoutDashboardIcon,
-    description: "One space for the devices you trust.",
   },
   {
     id: "inbox",
     name: "Inbox",
     icon: InboxIcon,
-    description: "The conversations that came with you.",
   },
   {
     id: "sharing",
     name: "Files & clipboard",
     icon: ArrowLeftRightIcon,
-    description: "Send a little. Share what you choose.",
   },
   {
     id: "calls",
     name: "Calls",
     icon: PhoneIcon,
-    description: "Your phone calls, on a supported setup.",
   },
   {
     id: "settings",
     name: "Settings",
     icon: Settings2Icon,
-    description: "Make this space yours.",
   },
 ];
 function Theme() {
@@ -126,14 +120,21 @@ function Theme() {
 }
 export default function App() {
   const [page, setPage] = useState("overview"),
-    [query, setQuery] = useState("");
+    [query, setQuery] = useState(""),
+    [selectedPhone, setSelectedPhone] = useState<string>();
   const peers = usePoll<Peer[]>("device_list"),
     health = usePoll<Health>("health"),
     owned = usePoll<boolean>("owns_lan"),
     features = usePoll<FeatureSnapshot>("feature_snapshot", { query }, 2000);
   const selected = pages.find((p) => p.id === page)!;
-  const list = uniquePeers(peers.data || []),
-    connected = list.filter((p) => p.paired && p.reachable).length;
+  const list = uniquePeers(peers.data || []);
+  const connectedPeers = list.filter((peer) => peer.paired && peer.reachable);
+  const connected = connectedPeers.length;
+  const identityLabels = deviceIdentityLabels(list.filter((peer) => peer.paired));
+  const openSharing = (id: string) => {
+    setSelectedPhone(id);
+    setPage("sharing");
+  };
   const refresh = () => {
     peers.refresh();
     health.refresh();
@@ -141,9 +142,9 @@ export default function App() {
     features.refresh();
   };
   return (
-    <SidebarProvider>
+    <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
       <Sidebar>
-        <SidebarHeader className="p-6">
+        <SidebarHeader className="p-4">
           <a
             href="#overview"
             onClick={(event) => {
@@ -152,15 +153,12 @@ export default function App() {
             }}
             className="brand"
           >
-            <img src="./brand/pingly.svg" alt="" className="size-10" />
-            <span>
-              Pingly<small>Phone meets laptop.</small>
-            </span>
+            <img src="./brand/pingly.svg" alt="" className="size-8" />
+            <span>Pingly</span>
           </a>
         </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>Your space</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {pages.map((item) => (
@@ -178,53 +176,42 @@ export default function App() {
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          <SidebarGroup>
+          {connected > 0 && <SidebarGroup>
             <SidebarGroupLabel>Connected</SidebarGroupLabel>
             <SidebarGroupContent><SidebarMenu>
-              {list.filter(peer=>peer.paired && peer.reachable).map(peer=><SidebarMenuItem key={peer.id}>
-                <SidebarMenuButton onClick={()=>setPage("sharing")}><span className="status-dot online" /><span>{peer.name}</span></SidebarMenuButton>
-              </SidebarMenuItem>)}
-              {!connected && <p className="px-3 py-2 text-xs text-muted-foreground">No device connected</p>}
+              {connectedPeers.map((peer) => {
+                const identity = identityLabels.get(peer.id);
+                const label = identity ? `${peer.name} (${identity})` : peer.name;
+                return (
+                  <SidebarMenuItem key={peer.id}>
+                    <SidebarMenuButton title={label} onClick={() => openSharing(peer.id)}>
+                      <span className="status-dot online shrink-0" />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
             </SidebarMenu></SidebarGroupContent>
-          </SidebarGroup>
+          </SidebarGroup>}
         </SidebarContent>
         <SidebarFooter className="gap-4 p-5">
-          <div className="connection-status">
-            <span className={connected ? "status-dot online" : "status-dot"} />
-            <span>
-              {connected
-                ? `${connected} device${connected === 1 ? "" : "s"} connected`
-                : "Waiting for a connection"}
-            </span>
-          </div>
           <Theme />
-          <p className="text-xs text-muted-foreground">
-            Yours to connect. Yours to control.
-          </p>
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
         <header className="workspace-topbar">
           <SidebarTrigger />
-          <span className="text-sm text-muted-foreground">Your workspace</span>
-          <Badge variant="outline" className="ml-auto">
-            Local connection
-          </Badge>
+          <div className="connection-status ml-auto">
+            <span className={connected ? "status-dot online" : "status-dot"} />
+            <span>
+              {connected
+                ? `${connected} device${connected === 1 ? "" : "s"} connected`
+                : "No device connected"}
+            </span>
+          </div>
         </header>
         <main className="workspace">
-          <div className="page-heading">
-            <div>
-
-              <h1>{selected.name}</h1>
-              <p>{selected.description}</p>
-            </div>
-            <div className="trust-note">
-              <ShieldCheckIcon className="size-4" />
-              <span>
-                {connected ? "Paired by you" : "Approval on both devices"}
-              </span>
-            </div>
-          </div>
+          <h1 className="page-heading">{selected.name}</h1>
           {page === "overview" && (
             <>
               <Devices
@@ -233,6 +220,8 @@ export default function App() {
                 owned={!!owned.data}
                 error={peers.error || health.error}
                 refresh={refresh}
+                onOpenSharing={openSharing}
+                snapshot={features.data}
               />
             </>
           )}
@@ -248,7 +237,9 @@ export default function App() {
             <Sharing
               peers={list}
               snapshot={features.data}
-              refresh={features.refresh}
+              refresh={refresh}
+              selectedPhone={selectedPhone}
+              onPairPhone={() => setPage("overview")}
             />
           )}
           {page === "calls" && <Calls />}

@@ -34,7 +34,7 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
         Thread({
             val result = runCatching {
                 readPayload(context.contentResolver, clip, limit,
-                    if (includeScreenshots) ScreenshotClipboard.folder(context) else null)
+                    if (includeScreenshots && bridge.supportsDesktopScreenshots) ScreenshotClipboard.folder(context) else null)
             }
             handler.post {
                 if (id != request) return@post

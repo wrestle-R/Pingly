@@ -27,9 +27,9 @@ class WorkspaceFragment : Fragment() {
         val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         root.addView(FragmentContainerView(context).apply { id = R.id.workspace_content }, LinearLayout.LayoutParams(-1, 0, 1f))
         val navigation = BottomNavigationView(context).apply {
-            menu.add(0, 1, 0, "Home").setIcon(R.drawable.ic_home_black_24dp)
-            menu.add(0, 2, 1, "Inbox").setIcon(android.R.drawable.ic_dialog_email)
-            menu.add(0, 3, 2, "Settings").setIcon(android.R.drawable.ic_menu_preferences)
+            menu.add(0, 1, 0, "Home").setIcon(R.drawable.ic_pingly_home_24)
+            menu.add(0, 2, 1, "Inbox").setIcon(R.drawable.ic_pingly_inbox_24)
+            menu.add(0, 3, 2, "Settings").setIcon(R.drawable.ic_pingly_settings_24)
             selectedItemId = destination
             setOnItemSelectedListener { item ->
                 show(item.itemId)
@@ -44,7 +44,7 @@ class WorkspaceFragment : Fragment() {
         destination = id
         val tag = "destination-$id"
         val transaction = childFragmentManager.beginTransaction()
-        childFragmentManager.fragments.forEach { transaction.hide(it).setMaxLifecycle(it, androidx.lifecycle.Lifecycle.State.STARTED) }
+        childFragmentManager.fragments.forEach { transaction.hide(it).setMaxLifecycle(it, androidx.lifecycle.Lifecycle.State.CREATED) }
         val existing = childFragmentManager.findFragmentByTag(tag)
         val fragment = existing ?: when(id) {
             2 -> InboxFragment()

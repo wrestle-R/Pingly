@@ -13,6 +13,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import org.json.JSONObject
 import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.helpers.DeviceHelper
+import org.kde.kdeconnect_tp.R
 
 /** Explicit destination choice; receiving an exported share intent never sends by itself. */
 class ShareActivity : AppCompatActivity() {
@@ -36,9 +38,13 @@ class ShareActivity : AppCompatActivity() {
             })
         }
         val text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        for(device in KdeConnect.getInstance().devices.values.filter {it.isPaired}) {
+        val devices = KdeConnect.getInstance().devices.values.filter { it.isPaired }
+        val labels = DeviceHelper.duplicateDeviceLabels(devices.associate { it.deviceId to it.name })
+        for (device in devices) {
             layout.addView(Button(this).apply {
-                this.text=device.name
+                this.text = labels[device.deviceId]?.let {
+                    getString(R.string.device_name_with_identity, device.name, it)
+                } ?: device.name
                 setOnClickListener {
                     val bridge=device.getPlugin<BridgePlugin>()
                     if(bridge==null){status.text="Device offline. Open Pingly on both devices.";return@setOnClickListener}

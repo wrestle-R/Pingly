@@ -16,8 +16,15 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { Action, CheckField, Confirm, Panel, Message } from "./common";
-import { invoke, uniquePeers, type Peer, type Health } from "@/lib/native";
-function Device({ peer, refresh }: { peer: Peer; refresh: () => void }) {
+import { ClipboardAction, clipboardUnavailable } from "./clipboard-action";
+import { defaultPolicy, deviceIdentityLabels, invoke, uniquePeers, type FeatureSnapshot, type Peer, type Health } from "@/lib/native";
+function Device({ peer, identity, refresh, onOpenSharing, snapshot }: {
+  peer: Peer;
+  identity?: string;
+  refresh: () => void;
+  onOpenSharing?: (id: string) => void;
+  snapshot?: FeatureSnapshot | null;
+}) {
   const [checked, setChecked] = useState(false);
   useEffect(
     () => setChecked(false),
@@ -36,7 +43,8 @@ function Device({ peer, refresh }: { peer: Peer; refresh: () => void }) {
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h3>{peer.name}</h3><span className="text-xs text-muted-foreground">{peer.id.slice(-6)}</span>
+          <h3 className="wrap-anywhere">{peer.name}</h3>
+          {identity && <span className="wrap-anywhere text-xs text-muted-foreground">ID {identity}</span>}
           <Badge
             variant={peer.paired && peer.reachable ? "default" : "secondary"}
           >
@@ -53,8 +61,8 @@ function Device({ peer, refresh }: { peer: Peer; refresh: () => void }) {
             : peer.requested
               ? "Waiting for approval on your phone."
               : peer.paired
-                ? "Your saved, independently approved connection."
-                : "A separate device identity. Pair only if you recognise it."}
+                ? peer.reachable ? "" : "Open Pingly on your phone to reconnect."
+                : "Compare the pairing code on your phone."}
         </p>
         {(peer.requested || peer.requested_by_peer) && (
           <>
@@ -72,7 +80,19 @@ function Device({ peer, refresh }: { peer: Peer; refresh: () => void }) {
             )}
           </>
         )}
-        <div className="mt-4 flex flex-wrap gap-2">
+        {peer.paired && peer.reachable && (
+          <div className="mt-4">
+            <ClipboardAction
+              peer={peer}
+              unavailable={clipboardUnavailable(peer, snapshot?.policies[peer.id] ?? defaultPolicy(), snapshot?.remote_policies[peer.id])}
+            >
+              {onOpenSharing && (
+                <Button variant="outline" onClick={() => onOpenSharing(peer.id)}>Open Files & clipboard</Button>
+              )}
+            </ClipboardAction>
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap items-start gap-2">
           {peer.requested_by_peer && (
             <Action
               action={() => pair("accept")}
@@ -118,85 +138,85 @@ export function Devices({
   owned,
   error,
   refresh,
+  onOpenSharing,
+  snapshot,
 }: {
   peers: Peer[] | null;
   health: Health | null;
   owned: boolean;
   error: string;
   refresh: () => void;
+  onOpenSharing?: (id: string) => void;
+  snapshot?: FeatureSnapshot | null;
 }) {
-  const list = uniquePeers(peers || []),
-    pairedNames = new Set(list.filter((p) => p.paired).map((p) => p.name));
-  const activeNames = new Set(list.filter(p=>p.paired && p.reachable).map(p=>p.name));
-  const archived = (p: Peer) => (!p.paired && pairedNames.has(p.name)) || (p.paired && !p.reachable && activeNames.has(p.name));
-  const primary = list.filter(p=>!archived(p)), alternatives=list.filter(archived);
+  const list = uniquePeers(peers || []);
+  const labels = deviceIdentityLabels(list);
+  const primary = list.filter(p => !p.paired || p.reachable);
+  const saved = list.filter(p => p.paired && !p.reachable);
+  const serviceRunning = owned || health?.native_service;
   return (
-    <Panel
-      title="Your devices"
-      description="A trusted connection starts with approval on both screens."
-    >
-      <div className="mb-5 flex flex-wrap gap-2">
-        <Action
-          action={() => invoke("start_lan")}
-          disabled={!!health?.native_service || owned}
-          done={refresh}
-          variant="default"
-        >
-          Start connection service
-        </Action>
-        <Action
-          action={() => invoke("stop_lan")}
-          disabled={!owned}
-          done={refresh}
-        >
-          Stop service
-        </Action>
-        <Button variant="ghost" onClick={refresh}>
-          Refresh
-        </Button>
-      </div>
+    <Panel title={list.length ? "Your devices" : "Pair your phone"}>
       {error ? (
         <Message>{error}</Message>
       ) : !peers ? (
         <Skeleton className="h-28 w-full" />
-      ) : !list.length ? (
+      ) : !primary.length ? (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Link2Icon />
             </EmptyMedia>
-            <EmptyTitle>Bring your phone a little closer.</EmptyTitle>
+            <EmptyTitle>{saved.length ? "Your phone is offline" : "No devices found"}</EmptyTitle>
             <EmptyDescription>
-              Open Pingly on both devices. A shared Wi-Fi or USB tethering
-              network lets them find each other.
+              Open Pingly on your phone and connect both devices to the same network.
+              {saved.length === 0 && " Select your phone here and compare the pairing codes."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
-        <>
-          {primary.map((peer) => (
-            <Device key={peer.id} peer={peer} refresh={refresh} />
-          ))}
-          {!!alternatives.length && (
-            <Collapsible className="mt-4">
-              <CollapsibleTrigger asChild>
-                <Button variant="ghost">
-                  Saved & alternative connections ({alternatives.length})
-                  <ChevronDownIcon data-icon="inline-end" />
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <p className="my-3 text-sm text-muted-foreground">
-                  These have separate identities, such as a development
-                  installation. Your saved connection keeps its own permissions.
-                </p>
-                {alternatives.map((peer) => (
-                  <Device key={peer.id} peer={peer} refresh={refresh} />
-                ))}
-              </CollapsibleContent>
-            </Collapsible>
+        primary.map((peer) => <Device key={peer.id} peer={peer} identity={labels.get(peer.id)} refresh={refresh} onOpenSharing={onOpenSharing} snapshot={snapshot} />)
+      )}
+      {saved.length > 0 && (
+        <Collapsible className="mt-4 border-t pt-4">
+          <CollapsibleTrigger asChild>
+            <Button variant="ghost">
+              Saved offline ({saved.length})
+              <ChevronDownIcon data-icon="inline-end" />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {saved.map((peer) => (
+              <Device key={peer.id} peer={peer} identity={labels.get(peer.id)} refresh={refresh} />
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+        <span className="text-sm text-muted-foreground">
+          {serviceRunning
+            ? "Connection service running"
+            : health
+              ? "Connection service stopped"
+              : "Connection service status unavailable"}
+        </span>
+        <div className="action-row">
+          {!serviceRunning && (
+            <Action action={() => invoke("start_lan")} variant="default" done={refresh}>
+              Start connection service
+            </Action>
           )}
-        </>
+          <Button variant="outline" onClick={refresh}>Refresh devices</Button>
+        </div>
+      </div>
+      {owned && (
+        <Collapsible className="mt-2">
+          <CollapsibleTrigger asChild>
+            <Button variant="ghost">Manage connection service</Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2">
+            <Action action={() => invoke("stop_lan")} done={refresh}>Stop service</Action>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </Panel>
   );

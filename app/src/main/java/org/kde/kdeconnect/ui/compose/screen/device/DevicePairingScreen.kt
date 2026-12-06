@@ -6,29 +6,37 @@
 
 package org.kde.kdeconnect.ui.compose.screen.device
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import org.kde.kdeconnect.PairingHandler
 import org.kde.kdeconnect.ui.compose.KdeTheme
 import org.kde.kdeconnect.ui.compose.components.KdeBodyMediumText
 import org.kde.kdeconnect.ui.compose.components.KdeThemePreviews
-import org.kde.kdeconnect.ui.compose.components.KdeTitleMediumText
 import org.kde.kdeconnect_tp.R
 
 @Composable
@@ -59,77 +67,92 @@ private fun DevicePairingScreenContent(
     onAcceptPairing: () -> Unit,
     onRejectPairing: () -> Unit
 ) {
+    val incoming = pairStatus == PairingHandler.PairState.RequestedByPeer
+    val outgoing = pairStatus == PairingHandler.PairState.Requested
+    var codesMatch by remember(pairStatus, verificationKey) { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(all = 16.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val finalPairMessage = pairMessage ?: when (pairStatus) {
-            PairingHandler.PairState.NotPaired -> stringResource(id = R.string.device_not_paired)
-            else -> stringResource(id = R.string.pair_requested)
+        Text(
+            text = stringResource(when {
+                incoming -> R.string.pairing_request_received
+                outgoing -> R.string.pairing_waiting
+                else -> R.string.device_not_paired
+            }),
+            style = MaterialTheme.typography.headlineSmall
+        )
+        if (pairMessage != null) {
+            Text(pairMessage, color = MaterialTheme.colorScheme.error)
         }
 
-        KdeTitleMediumText(
-            text = finalPairMessage,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        KdeBodyMediumText(
-            text = stringResource(id = R.string.pairing_explanation),
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
-
-        if (pairStatus != PairingHandler.PairState.NotPaired) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 8.dp)
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_key),
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 5.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                KdeTitleMediumText(text = verificationKey)
+        if (!incoming && !outgoing) {
+            KdeBodyMediumText(stringResource(R.string.pairing_request_help))
+            Button(onClick = onRequestPairing, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.request_pairing))
             }
         }
 
-        if (pairStatus == PairingHandler.PairState.Requested) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(vertical = 8.dp)
-                    .align(Alignment.CenterHorizontally)
-            )
+        if (incoming || outgoing) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KdeBodyMediumText(stringResource(R.string.pairing_code_label))
+                    if (verificationKey.isNotBlank()) {
+                        Text(
+                            text = verificationKey,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        KdeBodyMediumText(stringResource(R.string.pairing_compare_codes))
+                    } else {
+                        KdeBodyMediumText(
+                            text = stringResource(R.string.pairing_code_unavailable),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
         }
 
-        if (pairStatus == PairingHandler.PairState.NotPaired) {
+        if (outgoing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = onRejectPairing, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+
+        if (incoming) {
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = codesMatch,
+                    enabled = verificationKey.isNotBlank(),
+                    role = Role.Checkbox,
+                    onValueChange = { codesMatch = it }
+                ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = codesMatch, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                Text(stringResource(R.string.pairing_code_matches))
+            }
             Button(
-                onClick = onRequestPairing,
-                modifier = Modifier.fillMaxWidth()
+                onClick = {
+                    codesMatch = false
+                    onAcceptPairing()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = codesMatch && verificationKey.isNotBlank()
             ) {
-                Text(text = stringResource(id = R.string.request_pairing))
+                Text(stringResource(R.string.pairing_accept))
             }
-        }
-
-        if (pairStatus == PairingHandler.PairState.RequestedByPeer) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-            ) {
-                Button(
-                    onClick = onAcceptPairing,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(text = stringResource(id = R.string.pairing_accept))
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onRejectPairing,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(text = stringResource(id = R.string.pairing_reject))
-                }
+            OutlinedButton(onClick = onRejectPairing, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.pairing_reject))
             }
         }
     }

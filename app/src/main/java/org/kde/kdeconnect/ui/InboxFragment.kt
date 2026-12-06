@@ -2,6 +2,10 @@
 package org.kde.kdeconnect.ui
 
 import com.google.android.material.button.MaterialButton as Button
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import org.kde.kdeconnect_tp.R
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -17,13 +21,39 @@ import org.kde.kdeconnect.pingora.LocalInbox
 class InboxFragment:Fragment(){
     override fun onCreateView(inflater:LayoutInflater,container:ViewGroup?,state:Bundle?):View{
         val context=requireContext();val layout=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;val p=(24*resources.displayMetrics.density).toInt();setPadding(p,p,p,p)}
-        val search=com.google.android.material.textfield.TextInputEditText(context).apply {hint="Search saved notifications";filters=arrayOf(android.text.InputFilter.LengthFilter(1024))};layout.addView(com.google.android.material.textfield.TextInputLayout(context).apply {hint="Search notifications";boxBackgroundMode=com.google.android.material.textfield.TextInputLayout.BOX_BACKGROUND_OUTLINE;addView(search)})
+        val search = TextInputEditText(context).apply {
+            filters = arrayOf(android.text.InputFilter.LengthFilter(1024))
+            isSingleLine = true
+            background = null
+            val density = resources.displayMetrics.density
+            val horizontalPadding = (16 * density).toInt()
+            val verticalPadding = (12 * density).toInt()
+            setPaddingRelative(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
+        }
+        layout.addView(TextInputLayout(context, null, com.google.android.material.R.attr.textInputOutlinedStyle).apply {
+            hint = getString(R.string.inbox_search_hint)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(search, LinearLayout.LayoutParams(-1, -2))
+        })
         val rows=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
         fun render(){
             rows.removeAllViews()
-            if(!LocalInbox.storageHealthy(context))rows.addView(TextView(context).apply {text="Saved inbox could not be read. Existing storage has been preserved. Clear history to reset it."})
-            val items=LocalInbox.search(context,search.text.toString())
-            if(items.isEmpty())rows.addView(TextView(context).apply {text="No saved notifications match, or private content is hidden while locked."})
+            val healthy = LocalInbox.storageHealthy(context)
+            val query = search.text.toString()
+            val items = LocalInbox.search(context, query)
+            if (!healthy || items.isEmpty()) {
+                val message = when {
+                    !healthy -> R.string.inbox_storage_error
+                    context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ->
+                        R.string.inbox_unlock_to_view
+                    query.isNotEmpty() -> R.string.inbox_no_matches
+                    else -> R.string.inbox_empty
+                }
+                rows.addView(TextView(context).apply {
+                    setText(message)
+                    setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+                })
+            }
             for(item in items){
                 val card=com.google.android.material.card.MaterialCardView(context).apply {
                     radius=20*resources.displayMetrics.density;strokeWidth=0
@@ -42,9 +72,26 @@ class InboxFragment:Fragment(){
                 }})
             }
         }
-        layout.addView(Button(context).apply {isAllCaps=false; text="Clear saved history (source notifications stay)";setOnClickListener {LocalInbox.clear(context);render()}})
         layout.addView(Button(context).apply {isAllCaps=false; text="Refresh inbox";setOnClickListener {render()}})
-        layout.addView(rows);search.addTextChangedListener {render()};render()
+        layout.addView(com.google.android.material.button.MaterialButton(context, null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false
+            setText(R.string.inbox_clear_history)
+            setOnClickListener {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.inbox_clear_history_title)
+                    .setMessage(R.string.inbox_clear_history_message)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.inbox_clear_history) { _, _ ->
+                        LocalInbox.clear(context)
+                        render()
+                    }
+                    .show()
+            }
+        })
+        layout.addView(rows)
+        search.addTextChangedListener { render() }
+        render()
         return ScrollView(context).apply {addView(layout)}
     }
 }

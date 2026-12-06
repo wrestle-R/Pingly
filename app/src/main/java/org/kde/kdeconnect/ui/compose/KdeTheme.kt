@@ -12,24 +12,50 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.colorResource
+import org.kde.kdeconnect_tp.R
 
 @Composable
 fun KdeTheme(context : Context, content: @Composable () -> Unit) {
-    val colorScheme = if (isSystemInDarkTheme()) {
-        darkColorScheme(
-            primary = androidx.compose.ui.graphics.Color(0xFF80E1C1),
-            onPrimary = androidx.compose.ui.graphics.Color(0xFF092D26),
-            background = androidx.compose.ui.graphics.Color(0xFF080B0E),
-            surface = androidx.compose.ui.graphics.Color(0xFF11171C),
-            surfaceVariant = androidx.compose.ui.graphics.Color(0xFF19232B),
-        )
-    } else {
-        lightColorScheme(
-            primary = androidx.compose.ui.graphics.Color(0xFF087C72),
-            background = androidx.compose.ui.graphics.Color(0xFFF5F8F7),
-            surface = androidx.compose.ui.graphics.Color(0xFFF5F8F7),
-        )
-    }
+    val base = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
+    val primary = colorResource(R.color.pingora_primary)
+    val onPrimary = colorResource(R.color.pingora_on_primary)
+    val background = colorResource(R.color.pingora_background)
+    val surface = colorResource(R.color.pingora_surface)
+    val control = colorResource(R.color.pingora_widget_control)
+    val raised = colorResource(R.color.pingora_raised)
+    val text = colorResource(R.color.pingora_widget_text)
+    val muted = colorResource(R.color.pingora_muted)
+    val colorScheme = base.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = raised,
+        onPrimaryContainer = text,
+        secondary = primary,
+        onSecondary = onPrimary,
+        secondaryContainer = control,
+        onSecondaryContainer = text,
+        tertiary = primary,
+        onTertiary = onPrimary,
+        tertiaryContainer = control,
+        onTertiaryContainer = text,
+        background = background,
+        onBackground = text,
+        surface = surface,
+        onSurface = text,
+        surfaceVariant = control,
+        onSurfaceVariant = muted,
+        surfaceTint = primary,
+        surfaceDim = background,
+        surfaceBright = surface,
+        surfaceContainerLowest = background,
+        surfaceContainerLow = surface,
+        surfaceContainer = surface,
+        surfaceContainerHigh = control,
+        surfaceContainerHighest = raised,
+        outline = colorResource(R.color.pingora_outline),
+        outlineVariant = colorResource(R.color.pingora_border),
+    )
     MaterialTheme(
         colorScheme = colorScheme,
         content = content,

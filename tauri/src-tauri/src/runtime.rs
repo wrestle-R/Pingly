@@ -1,7 +1,7 @@
 use crate::{
     clipboard_image::{receipt, ClipboardImage, MAX_IMAGE},
     model::{Envelope, Feature, Notice, Policy, Session, Store},
-    service,
+    service, system,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -35,6 +35,7 @@ fn random() -> Result<String, String> {
 struct Live {
     sessions: BTreeMap<String, Session>,
     remote_policies: BTreeMap<String, Policy>,
+    tailscale_address: Option<std::net::Ipv4Addr>,
     battery: BTreeMap<String, Value>,
     clipboard: Option<String>,
     clipboard_images: BTreeMap<String, ClipboardImage>,
@@ -46,7 +47,6 @@ pub struct Runtime {
     store: Mutex<Store>,
     live: Mutex<Live>,
     path: PathBuf,
-    resume_relay: Option<crate::instabox_resume::ResumeRelay>,
     update: Mutex<Option<crate::updates::Candidate>>,
     sequence: std::sync::atomic::AtomicU64,
     pub stop: AtomicBool,
@@ -91,9 +91,6 @@ impl Runtime {
             store: Mutex::new(store),
             live: Mutex::new(Live::default()),
             path: file,
-            resume_relay: crate::instabox_resume::ResumeRelay::load(
-                &path.join("instabox-resume.json"),
-            ),
             update: Mutex::new(None),
             sequence: std::sync::atomic::AtomicU64::new(1),
             stop: AtomicBool::new(false),
@@ -390,7 +387,11 @@ impl Runtime {
             .ok()
             .and_then(|s| s.policies.get(id).cloned())
             .unwrap_or_default();
-        let resume = self.can_resume_from(id);
+        let tailscale_address = self
+            .live
+            .lock()
+            .ok()
+            .and_then(|live| live.tailscale_address);
         self.send(
             id,
             "policy",
@@ -398,9 +399,11 @@ impl Runtime {
                 "enabled": policy.enabled,
                 "paused": policy.paused,
                 "clipboard_receipts": true,
+                // Headless servers must never be automatic screenshot destinations.
+                "desktop_screenshots": ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|key|
+                    std::env::var(key).is_ok_and(|value| !value.trim().is_empty())),
                 "clipboard_image_limit": MAX_IMAGE,
-                "instabox_resume": resume,
-                "instabox_status": resume && self.resume_relay.as_ref().is_some_and(|relay| relay.status_available()),
+                "tailscale_address": tailscale_address,
             }),
         )
         .ok();
@@ -450,18 +453,6 @@ impl Runtime {
         s.clear();
         self.save(&s)
     }
-    fn can_resume_from(&self, id: &str) -> bool {
-        self.resume_relay
-            .as_ref()
-            .is_some_and(|relay| relay.permits(id))
-            && self
-                .store
-                .lock()
-                .ok()
-                .and_then(|store| store.policies.get(id).map(|policy| !policy.paused))
-                .unwrap_or(false)
-    }
-
     fn allowed(&self, id: &str, feature: Feature) -> bool {
         self.store
             .lock()
@@ -477,6 +468,20 @@ impl Runtime {
                 .ok()
                 .and_then(|l| l.remote_policies.get(id).map(|p| p.allows(feature)))
                 .unwrap_or(false)
+    }
+    fn check_device_action(&self, id: &str, feature: Feature) -> Result<(), String> {
+        if !self.permitted(id, feature) {
+            return Err("Enable this feature and resume sharing first".into());
+        }
+        if !unlocked() {
+            return Err("Unlock the desktop before using device actions".into());
+        }
+        Ok(())
+    }
+    pub fn send_clipboard(&self, id: &str) -> Result<(), String> {
+        self.check_device_action(id, Feature::Clipboard)?;
+        let text = system::clipboard_read_text()?;
+        self.action(id, "clipboard", json!({ "text": text }))
     }
     pub fn send(&self, id: &str, kind: &str, data: Value) -> Result<(), String> {
         let token = self
@@ -544,12 +549,7 @@ impl Runtime {
             self.save(&s)?;
             return Ok(());
         }
-        if !self.permitted(id, feature) {
-            return Err("Enable this feature and resume sharing first".into());
-        }
-        if !unlocked() {
-            return Err("Unlock the desktop before using device actions".into());
-        }
+        self.check_device_action(id, feature)?;
         if kind == "notification_action" {
             let source = data["source"].as_str().ok_or("Missing source")?;
             let version = data["version"].as_str().ok_or("Missing version")?;
@@ -568,7 +568,11 @@ impl Runtime {
                 _ => return Err("Source action is unavailable".into()),
             }
         }
-        if kind == "clipboard" && !data["text"].as_str().is_some_and(|s| s.len() <= 16384) {
+        if kind == "clipboard"
+            && !data["text"]
+                .as_str()
+                .is_some_and(|s| s.len() <= system::MAX_CLIPBOARD_TEXT_BYTES)
+        {
             return Err("Clipboard exceeds its limit".into());
         }
         if kind == "file_accept" {
@@ -705,7 +709,7 @@ impl Runtime {
         }
     }
 
-    fn receive(self: &Arc<Self>, id: &str, packet: Envelope) {
+    fn receive(&self, id: &str, packet: Envelope) {
         if packet.kind == "hello" {
             let Some(remote) = packet.data["token"].as_str().filter(|s| s.len() == 48) else {
                 return;
@@ -761,36 +765,6 @@ impl Runtime {
             return;
         }
         match packet.kind.as_str() {
-            "instabox_resume" | "instabox_status" if self.can_resume_from(id) => {
-                let wake = packet.kind == "instabox_resume";
-                let remote_allowed = self
-                    .live
-                    .lock()
-                    .ok()
-                    .and_then(|live| live.remote_policies.get(id).map(|policy| !policy.paused))
-                    .unwrap_or(false);
-                if let (true, Some(request)) = (remote_allowed, receipt(&packet.data)) {
-                    let runtime = Arc::clone(self);
-                    let id = id.to_owned();
-                    let request = request.to_owned();
-                    std::thread::spawn(move || {
-                        let state = runtime.resume_relay.as_ref().map_or("denied", |relay| {
-                            if wake {
-                                relay.request(&id)
-                            } else {
-                                relay.status(&id)
-                            }
-                        });
-                        runtime
-                            .send(
-                                &id,
-                                "instabox_resume_result",
-                                json!({"receipt":request,"state":state}),
-                            )
-                            .ok();
-                    });
-                }
-            }
             "notification_action" if self.permitted(id, Feature::Notifications) => {
                 let result = self.desktop_dismiss(&packet.data);
                 self.send(
@@ -1072,7 +1046,7 @@ impl Runtime {
             _ => {}
         }
     }
-    fn receive_pending(self: &Arc<Self>, id: &str) {
+    fn receive_pending(&self, id: &str) {
         if let Ok(batch) = service::take(id) {
             for raw in batch {
                 if let Ok(packet) = serde_json::from_str(&raw) {
@@ -1110,8 +1084,14 @@ impl Runtime {
     pub fn run(self: Arc<Self>) {
         let mut maintenance = 0u64;
         while !self.stop.load(Ordering::Relaxed) {
+            let mut route_changed = false;
             if now().saturating_sub(maintenance) > 30_000 {
                 maintenance = now();
+                let address = system::tailscale_address();
+                if let Ok(mut live) = self.live.lock() {
+                    route_changed = live.tailscale_address != address;
+                    live.tailscale_address = address;
+                }
                 if let Ok(mut s) = self.store.lock() {
                     let count = s.history.len();
                     s.prune(now());
@@ -1171,6 +1151,9 @@ impl Runtime {
                     self.forget(&id);
                 }
                 for id in reachable {
+                    if route_changed {
+                        self.send_policy(&id);
+                    }
                     if now().saturating_sub(maintenance) < 1000
                         && self.permitted(&id, Feature::Battery)
                     {

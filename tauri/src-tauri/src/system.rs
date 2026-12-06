@@ -1,9 +1,68 @@
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
+    net::Ipv4Addr,
     process::{Command, Stdio},
 };
+pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16_384;
+
+pub fn tailscale_address() -> Option<Ipv4Addr> {
+    if !std::path::Path::new("/usr/bin/tailscale").is_file() {
+        return None;
+    }
+    let output = Command::new("/usr/bin/timeout")
+        .args([
+            "--kill-after=1s",
+            "1s",
+            "/usr/bin/tailscale",
+            "status",
+            "--json",
+            "--peers=false",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() || output.stdout.len() > 32_768 {
+        return None;
+    }
+    tailscale_self_address(&serde_json::from_slice(&output.stdout).ok()?)
+}
+
+fn tailscale_self_address(status: &Value) -> Option<Ipv4Addr> {
+    status["Self"]["TailscaleIPs"]
+        .as_array()?
+        .iter()
+        .filter_map(|address| address.as_str()?.parse::<Ipv4Addr>().ok())
+        .find(|address| {
+            let [first, second, ..] = address.octets();
+            first == 100 && (64..128).contains(&second)
+        })
+}
+
+#[cfg(test)]
+mod tailscale_tests {
+    use super::*;
+
+    #[test]
+    fn only_advertises_the_local_enrolled_tailnet_ip() {
+        let status = json!({
+            "BackendState": "Stopped",
+            "Self": {"TailscaleIPs": ["192.0.2.10", "fd7a:115c:a1e0::1", "100.64.1.2"]},
+            "Peer": {"example": {"TailscaleIPs": ["100.64.1.3"]}}
+        });
+        assert_eq!(
+            tailscale_self_address(&status),
+            Some(Ipv4Addr::new(100, 64, 1, 2))
+        );
+        assert_eq!(
+            tailscale_self_address(&json!({"Peer": status["Peer"]})),
+            None
+        );
+    }
+}
+
 pub fn battery() -> Option<Value> {
     for entry in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
         let path = entry.path();
@@ -23,8 +82,53 @@ pub fn battery() -> Option<Value> {
     }
     None
 }
+pub fn clipboard_read_text() -> Result<String, String> {
+    let (program, args): (&str, &[&str]) = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        ("/usr/bin/wl-paste", &["--no-newline", "--type", "text"])
+    } else {
+        (
+            "/usr/bin/xclip",
+            &["-selection", "clipboard", "-target", "UTF8_STRING", "-out"],
+        )
+    };
+    if !std::path::Path::new(program).is_file() {
+        return Err(
+            "Install wl-clipboard on Wayland or xclip on X11 to send the system clipboard.".into(),
+        );
+    }
+    let mut child = Command::new("/usr/bin/timeout")
+        .args(["--kill-after=1s", "3s", program])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not access the desktop clipboard.")?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take((MAX_CLIPBOARD_TEXT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes);
+    let status = child
+        .wait()
+        .map_err(|_| "Could not read the desktop clipboard.")?;
+    if bytes.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        return Err("Clipboard text exceeds the 16 KiB limit.".into());
+    }
+    read.map_err(|_| "Could not read the desktop clipboard.")?;
+    if matches!(status.code(), Some(124 | 137)) {
+        return Err("The clipboard did not respond. Copy the text again and retry.".into());
+    }
+    if !status.success() || bytes.is_empty() {
+        return Err("Copy some text first, then try again.".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "The clipboard does not contain UTF-8 text.".into())
+}
+
 pub fn clipboard_write(text: &str) -> Result<(), String> {
-    if text.len() > 16384 {
+    if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
         return Err("Clipboard text exceeds its limit".into());
     }
     clipboard_write_bytes(text.as_bytes(), None)

@@ -15,19 +15,23 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -51,7 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -124,12 +131,13 @@ private fun CustomDevicesScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddClicked) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = stringResource(R.string.add_device_dialog_title)
-                )
-            }
+            val addLabel = stringResource(R.string.address_add)
+            ExtendedFloatingActionButton(
+                onClick = onAddClicked,
+                modifier = Modifier.semantics { contentDescription = addLabel },
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text(addLabel) }
+            )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
@@ -143,13 +151,12 @@ private fun CustomDevicesScreen(
                 exit = fadeOut(tween(150)),
                 modifier = Modifier
                     .padding(innerPadding)
-                    .align(Alignment.Center)
+                    .align(Alignment.TopStart)
             ) {
                 Text(
                     text = stringResource(R.string.custom_device_list_help),
                     style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp)
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
                 )
             }
 
@@ -213,29 +220,37 @@ private fun CustomDeviceItem(
         },
         onDismiss = { onDismissed() }
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .background(MaterialTheme.colorScheme.surface),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = model.host.toString(),
-                style = MaterialTheme.typography.bodyLarge
-            )
-
-            val statusText = when (val ping = model.pingState) {
-                is PingState.InProgress -> stringResource(R.string.ping_in_progress)
-                is PingState.Success -> stringResource(R.string.ping_result, ping.latencyMs)
-                is PingState.Failed -> stringResource(R.string.ping_failed)
+            Column(
+                modifier = Modifier.weight(1f)
+                    .clickable(onClickLabel = stringResource(R.string.address_edit), onClick = onClick)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(model.host.toString(), style = MaterialTheme.typography.bodyLarge)
+                val statusText = when (val ping = model.pingState) {
+                    is PingState.InProgress -> stringResource(R.string.ping_in_progress)
+                    is PingState.Success -> stringResource(R.string.ping_result, ping.latencyMs)
+                    is PingState.Failed -> stringResource(R.string.ping_failed)
+                }
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            IconButton(onClick = onDismissed) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.address_remove, model.host.toString()),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -257,10 +272,21 @@ private fun AddEditDeviceDialog(
 
     val invalidLabel = stringResource(R.string.device_host_invalid)
     val duplicateLabel = stringResource(R.string.device_host_duplicate)
+    fun saveAddress() {
+        errorMessage = when (onConfirm(text)) {
+            SaveResult.Success -> null
+            SaveResult.InvalidHost -> invalidLabel
+            SaveResult.Duplicate -> duplicateLabel
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.add_device_dialog_title)) },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            val title = if (dialogState is DialogState.Editing) R.string.address_edit else R.string.address_add
+            Text(stringResource(title))
+        },
         text = {
             OutlinedTextField(
                 value = text,
@@ -270,24 +296,23 @@ private fun AddEditDeviceDialog(
                 },
                 label = { Text(stringResource(R.string.add_device_hint)) },
                 isError = errorMessage != null,
-                supportingText = errorMessage?.let { msg ->
-                    { Text(msg, color = MaterialTheme.colorScheme.error) }
+                supportingText = {
+                    val error = errorMessage
+                    Text(
+                        text = error ?: stringResource(R.string.address_example),
+                        color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error
+                    )
                 },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { saveAddress() }),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    when (onConfirm(text)) {
-                        SaveResult.Success -> Unit // Do Nothing
-                        SaveResult.InvalidHost -> errorMessage = invalidLabel
-                        SaveResult.Duplicate -> errorMessage = duplicateLabel
-                    }
-                }
-            ) {
-                Text(stringResource(R.string.ok))
+            TextButton(onClick = ::saveAddress) {
+                Text(stringResource(R.string.address_save))
             }
         },
         dismissButton = {

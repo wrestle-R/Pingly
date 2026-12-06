@@ -41,6 +41,30 @@ beforeEach(() => {
   native.mockResolvedValue([]);
 });
 describe("native frontend safety boundaries", () => {
+  it("sends the system clipboard to the selected phone with one click", async () => {
+    const user = userEvent.setup();
+    native.mockImplementation(async (command) => {
+      if (command === "send_clipboard" && native.mock.calls.filter(([c]) => c === command).length > 1) {
+        throw "Copy some text first, then try again.";
+      }
+      return [];
+    });
+    const ready = { ...snapshot, remote_policies: { one: {
+      paused: false, show_locked: false, enabled: { clipboard: true }, desktop_apps: [],
+    } } };
+    const view = render(<Sharing peers={[phone]} snapshot={ready} refresh={refresh} />);
+    expect(native).not.toHaveBeenCalledWith("send_clipboard", expect.anything());
+    await user.click(screen.getByRole("button", { name: "Send clipboard" }));
+    expect(native).toHaveBeenCalledWith("send_clipboard", { deviceId: "one" });
+    expect(await screen.findByText("Clipboard sent. Check Test phone to confirm it arrived.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send clipboard" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Copy some text first");
+    expect(screen.queryByText(/Clipboard sent/)).toBeNull();
+    view.rerender(<Sharing peers={[{ ...phone, reachable: false }]} snapshot={ready} refresh={refresh} />);
+    await user.click(screen.getByRole("button", { name: "Saved offline phones (1)" }));
+    expect((screen.getByRole("button", { name: "Send clipboard" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Your phone is offline.")).toBeTruthy();
+  });
   it("exposes outgoing progress and cancellation without cancellation on sent receipts", async () => {
     const user = userEvent.setup();
     const outgoing = {
@@ -100,6 +124,42 @@ describe("native frontend safety boundaries", () => {
       screen.getByRole("heading", { level: 1, name: "Files & clipboard" }),
     ).toBeTruthy();
   });
+  it("keeps the connected workspace and opens sharing for the selected identity", async () => {
+    const user = userEvent.setup();
+    const other = { ...phone, id: "second-phone" };
+    native.mockImplementation(async (command) =>
+      command === "device_list" ? [phone, phone, other]
+        : command === "feature_snapshot" ? snapshot
+          : command === "owns_lan" ? false
+            : command === "desktop_apps" ? []
+              : { native_service: true },
+    );
+    const view = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Test phone (-phone)" }));
+    expect(screen.getByRole("heading", { name: "Files & clipboard" })).toBeTruthy();
+    const ids = [...view.container.querySelectorAll('[data-slot="card-description"]')];
+    expect(ids[0]?.textContent).toContain("ID -phone");
+    expect(ids[1]?.textContent).toContain("ID one");
+  });
+  it("sends clipboard from Devices without opening the sharing page", async () => {
+    const user = userEvent.setup();
+    const remote = {
+      paused: false, show_locked: false, enabled: { clipboard: true }, desktop_apps: [],
+    };
+    native.mockImplementation(async (command) =>
+      command === "device_list" ? [phone, phone]
+        : command === "feature_snapshot" ? { ...snapshot, remote_policies: { one: remote } }
+          : command === "owns_lan" ? false
+            : { native_service: true },
+    );
+    render(<App />);
+    const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send clipboard" });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await user.click(send);
+    expect(native.mock.calls.filter(([command]) => command === "send_clipboard"))
+      .toEqual([["send_clipboard", { deviceId: "one" }]]);
+    expect(screen.getByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
+  });
   it("shares only with the live identity when an offline saved peer has the same name", async () => {
     const user=userEvent.setup();
     render(<Sharing peers={[{...phone,id:"old",reachable:false},phone]} snapshot={snapshot} refresh={refresh} />);
@@ -113,6 +173,14 @@ describe("native frontend safety boundaries", () => {
       phone,
       other,
     ]);
+  });
+  it("coalesces multiple routes and reconnects for one paired ID while keeping an equal-name peer", () => {
+    const offline = { ...phone, reachable: false };
+    const other = { ...phone, id: "two", reachable: false };
+    expect(uniquePeers([offline, phone, phone, other])).toEqual([phone, other]);
+    expect(uniquePeers([offline, other])).toEqual([offline, other]);
+    expect(uniquePeers([phone, other, offline])).toEqual([phone, other]);
+    expect(uniquePeers([offline, { ...phone, paired: false }, other])).toEqual([offline, other]);
   });
   it("requires a fresh comparison when the pairing value changes", async () => {
     const user = userEvent.setup();
@@ -195,6 +263,7 @@ describe("native frontend safety boundaries", () => {
   it("keeps entered text on refresh and preserves the last confirmed permission during a second save", async () => {
     const user = userEvent.setup();
     render(<Sharing peers={[phone]} snapshot={{ ...snapshot, policies: { one: { paused: false, show_locked: false, enabled: {}, desktop_apps: [] } } }} refresh={refresh} />);
+    await user.click(screen.getByRole("button", { name: "Enter text manually" }));
     await user.type(
       screen.getByLabelText("Text to send to the phone clipboard"),
       "https://example.com",

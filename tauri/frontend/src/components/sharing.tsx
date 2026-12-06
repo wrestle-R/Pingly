@@ -15,21 +15,26 @@ import {
 } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { Action, CheckField, Panel, Message } from "./common";
+import { ClipboardAction, clipboardUnavailable } from "./clipboard-action";
 import {
   defaultPolicy,
+  deviceIdentityLabels,
   errorText,
   invoke,
   type Peer,
   type Policy,
   type FeatureSnapshot,
   usePoll,
+  uniquePeers,
 } from "@/lib/native";
 function SharingPeer({
   peer,
+  identity,
   snapshot,
   refresh,
 }: {
   peer: Peer;
+  identity?: string;
   snapshot: FeatureSnapshot;
   refresh: () => void;
 }) {
@@ -63,16 +68,92 @@ function SharingPeer({
   const remote = snapshot.remote_policies[peer.id],
     battery = snapshot.battery[peer.id],
     listing = snapshot.folders[peer.id];
+  const unavailable = clipboardUnavailable(peer, policy, remote);
   return (
     <Panel
       title={peer.name}
       description={
-        remote
+        (identity ? `ID ${identity} · ` : "") + (!peer.reachable
+          ? "Offline"
+          : remote
           ? `Phone sharing is ${remote.paused ? "paused" : "ready"}.`
-          : "Waiting for the phone’s feature session."
+          : "Waiting for the phone to connect.")
       }
     >
-      <Collapsible className="device-preferences">
+      <ClipboardAction peer={peer} unavailable={unavailable} />
+      {!peer.reachable && (
+        <Button variant="outline" className="mt-2" onClick={refresh}>Refresh connection</Button>
+      )}
+      <div className="section-divider">
+        <p className="mb-3 text-sm text-muted-foreground">
+          {battery
+            ? `Phone battery ${battery.level}%${battery.charging ? " · charging" : ""}`
+            : "Phone battery unavailable"}
+        </p>
+        <div className="action-row">
+          <Action disabled={!peer.reachable} action={() => act("battery_request")}> Refresh battery</Action>
+          <Action disabled={!peer.reachable} action={() => act("ring")}> Ring phone · 30 seconds</Action>
+          <Action disabled={!peer.reachable} action={() => act("ring_stop")}> Stop ringing</Action>
+          <Action disabled={!peer.reachable} action={() => invoke("offer_file", { deviceId: peer.id })}>
+            Choose file to send
+          </Action>
+          <Action disabled={!peer.reachable} action={() => act("folder_list")}>
+            Browse phone folders
+          </Action>
+        </div>
+      </div>
+      {snapshot.transfers
+        .filter((t) => t.peer === peer.id)
+        .map((t) => (
+          <div className="section-divider" key={t.id}>
+            <p className="mb-3">
+              {t.name} · {t.received}/{t.size} bytes{" "}
+              {t.direction === "send" ? "sent" : "received"} · {t.state}
+            </p>
+            <div className="action-row">
+              {t.state === "approval_required" && (
+                <Action action={() => act("file_accept", { id: t.id })}>
+                  Accept transfer
+                </Action>
+              )}
+              {t.state !== "saved" && t.state !== "sent" ? (
+                <Action action={() => act("file_cancel", { id: t.id })}>
+                  Reject or cancel
+                </Action>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {t.state === "sent"
+                    ? "Sent to your phone."
+                    : "Saved to Downloads/Pingly. Nothing was opened."}
+                </p>
+              )}
+            </div>
+          </div>
+        ))}
+      {listing && (
+        <div className="section-divider flex flex-col gap-3">
+          <Action action={() => act("folder_list")}>Shared folder roots</Action>
+          {listing.error && (
+            <Message>Folder access is unavailable or was revoked.</Message>
+          )}
+          {!listing.error && !listing.entries?.length && <Message>No accessible folders. On your phone, open Settings → Phone storage access, or choose a read-only folder.</Message>}
+          {listing.entries?.map((entry) => (
+            <div key={entry.id}>
+              <Action
+                action={() =>
+                  act(entry.directory ? "folder_list" : "folder_read", {
+                    node: entry.id,
+                  })
+                }
+              >
+                {entry.directory ? "Browse" : "Request download"}: {entry.name}
+              </Action>
+            </div>
+          ))}
+          {listing.next_offset != null && <Action action={() => act("folder_list", {node: listing.node || "", offset: listing.next_offset})}>Next page</Action>}
+        </div>
+      )}
+      <Collapsible className="section-divider device-preferences">
         <CollapsibleTrigger asChild><Button variant="ghost">Device permissions & privacy</Button></CollapsibleTrigger>
         <CollapsibleContent className="pt-4">
       <FieldSet>
@@ -170,76 +251,12 @@ function SharingPeer({
           </div>
         </CollapsibleContent>
       </Collapsible>
-      <div className="section-divider">
-        <p className="mb-3 text-sm text-muted-foreground">
-          {battery
-            ? `Phone battery ${battery.level}%${battery.charging ? " · charging" : ""}`
-            : "Phone battery unavailable"}
-        </p>
-        <div className="action-row">
-          <Action action={() => act("battery_request")}>Refresh battery</Action>
-          <Action action={() => act("ring")}>Ring phone · 30 seconds</Action>
-          <Action action={() => act("ring_stop")}>Stop ringing</Action>
-          <Action action={() => invoke("offer_file", { deviceId: peer.id })}>
-            Choose file to send
-          </Action>
-          <Action action={() => act("folder_list")}>
-            Browse phone folders
-          </Action>
-        </div>
-      </div>
-      {snapshot.transfers
-        .filter((t) => t.peer === peer.id)
-        .map((t) => (
-          <div className="section-divider" key={t.id}>
-            <p className="mb-3">
-              {t.name} · {t.received}/{t.size} bytes{" "}
-              {t.direction === "send" ? "sent" : "received"} · {t.state}
-            </p>
-            <div className="action-row">
-              {t.state === "approval_required" && (
-                <Action action={() => act("file_accept", { id: t.id })}>
-                  Accept transfer
-                </Action>
-              )}
-              {t.state !== "saved" && t.state !== "sent" ? (
-                <Action action={() => act("file_cancel", { id: t.id })}>
-                  Reject or cancel
-                </Action>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {t.state === "sent"
-                    ? "Sent to your phone."
-                    : "Saved to Downloads/Pingly. Nothing was opened."}
-                </p>
-              )}
-            </div>
-          </div>
-        ))}
-      {listing && (
-        <div className="section-divider flex flex-col gap-3">
-          <Action action={() => act("folder_list")}>Shared folder roots</Action>
-          {listing.error && (
-            <Message>Folder access is unavailable or was revoked.</Message>
-          )}
-          {!listing.error && !listing.entries?.length && <Message>No accessible folders. On your phone, open Settings → Phone storage access, or choose a read-only folder.</Message>}
-          {listing.entries?.map((entry) => (
-            <div key={entry.id}>
-              <Action
-                action={() =>
-                  act(entry.directory ? "folder_list" : "folder_read", {
-                    node: entry.id,
-                  })
-                }
-              >
-                {entry.directory ? "Browse" : "Request download"}: {entry.name}
-              </Action>
-            </div>
-          ))}
-          {listing.next_offset != null && <Action action={() => act("folder_list", {node: listing.node || "", offset: listing.next_offset})}>Next page</Action>}
-        </div>
-      )}
-      <FieldGroup className="section-divider">
+      <Collapsible className="section-divider">
+        <CollapsibleTrigger asChild>
+          <Button variant="ghost">Enter text manually</Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-3">
+          <FieldGroup>
         <Field>
           <FieldLabel htmlFor={`clipboard-${peer.id}`}>
             Text to send to the phone clipboard
@@ -252,7 +269,7 @@ function SharingPeer({
           />
         </Field>
         <Action
-          disabled={!text}
+          disabled={!text || Boolean(unavailable)}
           action={async () => {
             await act("clipboard", { text });
             setText("");
@@ -260,7 +277,9 @@ function SharingPeer({
         >
           Send clipboard text
         </Action>
-      </FieldGroup>
+          </FieldGroup>
+        </CollapsibleContent>
+      </Collapsible>
     </Panel>
   );
 }
@@ -268,35 +287,46 @@ export function Sharing({
   peers,
   snapshot,
   refresh,
+  onPairPhone,
+  selectedPhone,
 }: {
   peers: Peer[];
   snapshot: FeatureSnapshot | null;
   refresh: () => void;
+  onPairPhone?: () => void;
+  selectedPhone?: string;
 }) {
+  const paired = uniquePeers(peers).filter(peer => peer.paired);
+  const labels = deviceIdentityLabels(paired);
+  const connected = paired.filter(peer => peer.reachable)
+    .sort((a, b) => Number(b.id === selectedPhone) - Number(a.id === selectedPhone));
+  const offline = paired.filter(peer => !peer.reachable);
+  const renderPeer = (peer: Peer, current: FeatureSnapshot) => (
+    <SharingPeer key={peer.id} peer={peer} identity={labels.get(peer.id)} snapshot={current} refresh={refresh} />
+  );
   return (
     <div className="flex flex-col gap-6">
       {!snapshot ? (
         <Message>Sharing is unavailable. Check the connection service.</Message>
       ) : (
         <>
-          {peers
-            .filter((p) => p.paired && (p.reachable || !peers.some(other => other.paired && other.reachable && other.name === p.name)))
-            .map((peer) => (
-              <SharingPeer
-                key={peer.id}
-                peer={peer}
-                snapshot={snapshot}
-                refresh={refresh}
-              />
-            ))}
-          {!peers.some((p) => p.paired) && (
-            <Panel
-              title="Choose what comes across"
-              description="Pair your phone first, then enable the features you want."
-            >
-              <p className="text-muted-foreground">
-                Every connection has its own permissions.
+          {connected.map(peer => renderPeer(peer, snapshot))}
+          {offline.length > 0 && (
+            <Collapsible>
+              <CollapsibleTrigger asChild>
+                <Button variant="outline">Saved offline phones ({offline.length})</Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-3 pt-3">
+                {offline.map(peer => renderPeer(peer, snapshot))}
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          {paired.length === 0 && (
+            <Panel title="No phone paired">
+              <p className="mb-3 text-muted-foreground">
+                Pair your phone to share files and clipboard content.
               </p>
+              {onPairPhone && <Button onClick={onPairPhone}>Pair a phone</Button>}
             </Panel>
           )}
           {(snapshot.clipboard_available || snapshot.links.length > 0) && (

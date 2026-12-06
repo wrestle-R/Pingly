@@ -46,7 +46,10 @@ class PairingHandler(
     private val pairingJob = SupervisorJob()
     private val pairingScope = CoroutineScope(Dispatchers.IO + pairingJob)
     private var pairingTimestamp = 0L
+    private var pendingApproval: Any? = null
+    private var pendingRequest: Any? = null
 
+    @Synchronized
     fun packetReceived(np: NetworkPacket) {
         val wantsPair = np.getBoolean("pair")
         if (wantsPair) {
@@ -88,14 +91,11 @@ class PairingHandler(
                         }
                     }
 
+                    val request = Any()
+                    pendingRequest = request
                     state = PairState.RequestedByPeer
-
-                    pairingScope.launch {
-                        delay(25.seconds)
-                        Log.w("PairingHandler", "Unpairing (timeout after we started pairing)")
-                        this@PairingHandler.state = PairState.NotPaired
-                        callback.pairingFailed(device.context.getString(R.string.error_timed_out))
-                    } // Time to show notification, waiting for user to accept (peer will timeout in 30 seconds)
+                    // Give the requester time to receive our reply before its 30-second timeout.
+                    expireAfter(request, 25)
 
                     callback.incomingPairRequest()
                 }
@@ -120,6 +120,7 @@ class PairingHandler(
         }
     }
 
+    @Synchronized
     fun verificationKey(): String? {
         return if (device.protocolVersion >= 8) {
             if (state != PairState.Requested && state != PairState.RequestedByPeer) {
@@ -132,77 +133,79 @@ class PairingHandler(
         }
     }
 
+    @Synchronized
     fun requestPairing() {
-        cancelTimer()
-
-        if (state == PairState.Paired) {
-            Log.w("PairingHandler", "requestPairing was called on an already paired device")
-            return
-        }
-
-        if (state == PairState.RequestedByPeer) {
-            Log.w("PairingHandler", "Pairing already started by the other end, accepting their request.")
-            acceptPairing()
-            return
-        }
+        if (state != PairState.NotPaired) return
 
         if (!device.isReachable) {
             callback.pairingFailed(device.context.getString(R.string.error_not_reachable))
             return
         }
 
+        cancelTimer()
+        val request = Any()
+        pendingRequest = request
+        pairingTimestamp = System.currentTimeMillis() / 1000L
         state = PairState.Requested
 
-        pairingScope.launch {
-            delay(30.seconds)
-            Log.w("PairingHandler", "Unpairing (timeout after receiving pair request)")
-            this@PairingHandler.state = PairState.NotPaired
-            callback.pairingFailed(device.context.getString(R.string.error_timed_out))
-        } // Time to wait for the other to accept
+        expireAfter(request, 30)
 
         val statusCallback: Device.SendPacketStatusCallback = object : Device.SendPacketStatusCallback() {
             override fun onSuccess() {}
 
             override fun onFailure(e: Throwable) {
-                cancelTimer()
-                Log.e("PairingHandler", "Exception sending pairing request", e)
-                this@PairingHandler.state = PairState.NotPaired
-                callback.pairingFailed(device.context.getString(R.string.runcommand_notreachable))
+                synchronized(this@PairingHandler) {
+                    if (pendingRequest !== request || state != PairState.Requested) return
+                    cancelTimer()
+                    Log.e("PairingHandler", "Exception sending pairing request", e)
+                    state = PairState.NotPaired
+                    callback.pairingFailed(device.context.getString(R.string.runcommand_notreachable))
+                }
             }
         }
         val np = NetworkPacket(NetworkPacket.PACKET_TYPE_PAIR)
         np["pair"] = true
-        pairingTimestamp = System.currentTimeMillis() / 1000L
         np["timestamp"] = pairingTimestamp
         device.sendPacket(np, statusCallback)
     }
 
-    fun acceptPairing() {
-        if (state == PairState.Paired) {
-            return
-        }
-        if (state != PairState.RequestedByPeer) {
-            Log.w("PairingHandler", "Cannot accept pairing without a pairing request")
-            return
-        }
+    @Synchronized
+    fun acceptPairing(expectedVerification: String): Boolean {
+        if (state != PairState.RequestedByPeer || !device.isReachable || pendingApproval != null) return false
+        if (expectedVerification.isBlank() || expectedVerification != verificationKey()) return false
 
-        cancelTimer()
+        val approval = Any()
+        pendingApproval = approval
         val stateCallback = object : Device.SendPacketStatusCallback() {
             override fun onSuccess() {
-                pairingDone()
+                synchronized(this@PairingHandler) {
+                    if (!isCurrentApproval()) return
+                    cancelTimer()
+                    pairingDone()
+                }
             }
 
             override fun onFailure(e: Throwable) {
-                Log.e("PairingHandler", "Exception sending accept pairing packet", e)
-                this@PairingHandler.state = PairState.NotPaired
-                callback.pairingFailed(device.context.getString(R.string.error_not_reachable))
+                synchronized(this@PairingHandler) {
+                    if (!isCurrentApproval()) return
+                    cancelTimer()
+                    Log.e("PairingHandler", "Exception sending accept pairing packet", e)
+                    state = PairState.NotPaired
+                    callback.pairingFailed(device.context.getString(R.string.error_not_reachable))
+                }
             }
+
+            private fun isCurrentApproval() =
+                pendingApproval === approval && state == PairState.RequestedByPeer &&
+                    expectedVerification == verificationKey()
         }
         val np = NetworkPacket(NetworkPacket.PACKET_TYPE_PAIR)
         np["pair"] = true
         device.sendPacket(np, stateCallback)
+        return true
     }
 
+    @Synchronized
     fun cancelPairing() {
         if (state != PairState.Requested && state != PairState.RequestedByPeer) {
             Log.w("PairingHandler", "Cannot cancel pairing when no pairing is in progress")
@@ -229,6 +232,7 @@ class PairingHandler(
         }
     }
 
+    @Synchronized
     fun unpair() {
         cancelTimer()
         state = PairState.NotPaired
@@ -241,7 +245,21 @@ class PairingHandler(
     }
 
     private fun cancelTimer() {
+        pendingRequest = null
+        pendingApproval = null
         pairingJob.cancelChildren()
+    }
+
+    private fun expireAfter(request: Any, seconds: Int) {
+        pairingScope.launch {
+            delay(seconds.seconds)
+            synchronized(this@PairingHandler) {
+                if (pendingRequest !== request) return@synchronized
+                cancelTimer()
+                state = PairState.NotPaired
+                callback.pairingFailed(device.context.getString(R.string.error_timed_out))
+            }
+        }
     }
 
     companion object {

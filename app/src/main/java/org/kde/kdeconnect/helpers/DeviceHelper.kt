@@ -156,6 +156,19 @@ object DeviceHelper {
 
     fun filterInvalidCharactersFromDeviceName(input: String): String = input.replace(NAME_INVALID_CHARACTERS_REGEX, "")
 
+    /** Display hints for same-name devices. Pairing and routing continue to use the full ID. */
+    internal fun duplicateDeviceLabels(namesById: Map<String, String>): Map<String, String> =
+        buildMap {
+            for (group in namesById.entries.groupBy { it.value.trim().lowercase() }.values) {
+                if (group.size < 2) continue
+                val suffixCounts = group.groupingBy { it.key.takeLast(6) }.eachCount()
+                for ((id) in group) {
+                    val suffix = id.takeLast(6)
+                    put(id, if (suffixCounts[suffix] == 1) suffix else id)
+                }
+            }
+        }
+
     /**
      * Filter implementation suitable for [android.text.InputFilter].
      * Returns null if no characters are stripped to accept the replacement as-is

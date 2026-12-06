@@ -212,7 +212,10 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
     <string name="remote_device_fingerprint">SHA256 fingerprint of remote device certificate is:</string>
     <string name="pair_requested">Pair requested</string>
     <string name="pair_succeeded">Pair succeeded</string>
-    <string name="pairing_verification_code" translatable="false">🔑 %1s</string>
+    <string name="pairing_review">Review request</string>
+    <string name="pairing_notification_review_message">Open Pingly to compare the verification codes before pairing.</string>
+    <string name="pairing_review_again">The request changed. Compare the current code on both devices.</string>
+    <string name="device_name_with_identity">%1$s · ID %2$s</string>
     <string name="pairing_request_from">Pairing request from \'%1s\'</string>
     <plurals name="incoming_file_title">Receiving file from %1s>
         <item quantity="one">Receiving %1$d file from %2$s</item>
@@ -257,7 +260,7 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
     <string name="show_mouse_and_keyboard">Show Mouse and Keyboard</string>
     <string name="device_not_paired">Device not paired</string>
     <string name="pairing_missing_local_network_permission">Missing permission to access nearby devices, the app will not work.</string>
-    <string name="pairing_duplicate_names">Caution: There are multiple devices with the same name.</string>
+    <string name="pairing_duplicate_names">Some devices share a name. Check the ID to tell them apart and compare the verification code before pairing.</string>
     <string name="request_pairing">Request pairing</string>
     <string name="pairing_accept">Accept</string>
     <string name="pairing_reject">Reject</string>
@@ -303,11 +306,11 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
     <string name="plugin_settings_with_name">%s settings</string>
     <string name="invalid_device_name">Invalid device name</string>
     <string name="shareplugin_text_saved">Received text, saved to clipboard</string>
-    <string name="custom_devices_settings">Custom device list</string>
+    <string name="custom_devices_settings">Private network addresses</string>
     <string name="custom_devices_settings_summary">%d devices added manually</string>
-    <string name="custom_device_list">Add devices by IP</string>
+    <string name="custom_device_list">Private network addresses</string>
     <string name="custom_device_deleted">Custom device deleted</string>
-    <string name="custom_device_list_help">If your device is not automatically detected, you can add its IP address or hostname by clicking on the button below</string>
+    <string name="custom_device_list_help">Use your laptop’s Wi-Fi or Tailscale address, or its hostname.</string>
     <string name="custom_device_fab_hint">Add a device</string>
     <string name="undo">Undo</string>
     <string name="share_notification_preference">Noisy notifications</string>
@@ -370,7 +373,7 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
     <string name="block_notification_contents">Block notification contents</string>
     <string name="block_notification_images">Block notification images</string>
 
-    <string name="pairing_title">Pingly devices</string>
+    <string name="pairing_title">Devices</string>
     <string name="pairing_description">Other devices running Pingly on the same local network should appear here.</string>
     <string name="device_rename_title">Rename device</string>
     <string name="device_rename_confirm">Rename</string>
@@ -468,6 +471,7 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
 
     <string name="settings_more_settings_title">More settings</string>
     <string name="settings_more_settings_text">Per-device settings can be found under \'Plugin settings\' from within a device.</string>
+    <string name="pingly_settings_sharing_summary">Open Home, then tap Settings in the bottom bar to manage sharing permissions and folders.</string>
     <string name="setting_persistent_notification">Show persistent notification</string>
     <string name="setting_persistent_notification_oreo">Persistent notification</string>
     <string name="setting_persistent_notification_description">Tap to enable/disable in Notification settings</string>
@@ -496,6 +500,7 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
     <string name="location_permission_needed_title">Permission required</string>
     <string name="bluetooth_permission_needed_desc">KDE Connect needs permission to connect to nearby devices to make devices paired using Bluetooth available in KDE Connect.</string>
     <string name="location_permission_needed_desc">KDE Connect needs the background location permission to know the WiFi network you are connected to even when the app is in the background. This is because the name of the WiFi networks around you could be used to find your location, even when this is not what KDE Connect does.</string>
+    <string name="pingly_trusted_network_location_rationale">Android requires location access to read your current Wi-Fi network name. Pingly uses that name to check whether the network is trusted.</string>
     <string name="clipboard_android_x_incompat">Android 10 has removed clipboard access to all apps. This plugin will be disabled.</string>
     <string name="mpris_open_url">Continue playing here</string>
     <string name="cant_open_url">Can\'t open URL to continue playing</string>
@@ -676,4 +681,47 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
 
     <string name="pref_notification_screen_off_key" translatable="false">pref_notification_screen_off</string>
     <string name="pingora_upstream_credits">Pingly is independently developed and reuses KDE Connect components. The upstream contributors listed here are credited for those components.</string>
+    <string name="connection_health_title">Connection health</string>
+    <string name="pairing_setup_title">Connect your laptop</string>
+    <string name="pairing_setup_body">Open Pingly on your laptop and connect both devices to the same Wi-Fi. When your laptop appears here, select it and compare the codes on both screens.</string>
+    <string name="pairing_scan">Scan for devices</string>
+    <string name="pairing_scanning">Looking for devices…</string>
+    <string name="pairing_open_wifi">Open Wi-Fi settings</string>
+    <string name="pairing_allow_network">Allow local network access</string>
+    <string name="pairing_allow_notifications">Enable notifications</string>
+    <string name="pairing_notifications_rationale">Get an alert for new pairing requests. You can also review requests here.</string>
+    <string name="pairing_saved_offline">Saved offline (%1$d)</string>
+    <string name="pairing_show_saved">Show</string>
+    <string name="pairing_hide_saved">Hide</string>
+    <string name="pairing_identity_label">Device ID %1$s</string>
+    <string name="pairing_waiting">Waiting for approval on your other device</string>
+    <string name="pairing_compare_codes">Compare this code with the one in Pingly on your other device.</string>
+    <string name="pairing_code_matches">The codes match</string>
+    <string name="pairing_code_label">Verification code</string>
+    <string name="pairing_code_unavailable">The code is unavailable. Try requesting pairing again.</string>
+    <string name="pairing_request_received">Review pairing request</string>
+    <string name="pairing_request_help">Pairing lets these devices share features you allow. Pair only with a device you recognize.</string>
+    <string name="address_example">Example: laptop.local or 192.168.1.20</string>
+    <string name="address_save">Save address</string>
+    <string name="address_add">Add address</string>
+    <string name="address_edit">Edit address</string>
+    <string name="address_remove">Remove %1$s</string>
+    <string name="home_pairing_hint">Pair a laptop to see its status and share files, clipboard content, and notifications.</string>
+    <string name="home_pair_laptop">Pair a laptop</string>
+    <string name="inbox_search_hint">Search saved notifications</string>
+    <string name="inbox_storage_error">Saved history could not be read. Clear history to reset it.</string>
+    <string name="inbox_unlock_to_view">Unlock your phone to see private notifications.</string>
+    <string name="inbox_no_matches">No notifications match your search.</string>
+    <string name="inbox_empty">No saved notifications yet.</string>
+    <string name="inbox_clear_history">Clear saved history</string>
+    <string name="inbox_clear_history_title">Clear saved history?</string>
+    <string name="inbox_clear_history_message">Pingly will remove the notifications saved on this phone. Source notifications stay on their devices.</string>
+    <string name="app_update_available">Pingly %1$s is available</string>
+    <string name="app_update_action">Update</string>
+    <string name="app_update_downloading">Downloading and verifying…</string>
+    <string name="app_update_download_failed">Couldn’t verify or download the update. Tap Update to retry.</string>
+    <string name="app_update_phone_permission">Allow phone access to avoid installing during a call.</string>
+    <string name="app_update_install_permission">Allow app installs from Pingly in Android Settings to continue.</string>
+    <string name="app_update_busy">Finish your call or file transfer before updating.</string>
+    <string name="app_update_install_failed">Couldn’t open the Android installer. Tap Update to retry.</string>
 </resources>

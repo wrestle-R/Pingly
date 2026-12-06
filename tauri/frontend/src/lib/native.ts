@@ -105,7 +105,10 @@ export function uniquePeers(peers: Peer[]): Peer[] {
   const identities = new Map<string, Peer>();
   for (const peer of peers) {
     const old = identities.get(peer.id);
-    if (!old || (!old.paired && peer.paired)) identities.set(peer.id, peer);
+    if (!old || (!old.paired && peer.paired) ||
+        (old.paired === peer.paired && !old.reachable && peer.reachable)) {
+      identities.set(peer.id, peer);
+    }
   }
   return [...identities.values()]
     .filter(
@@ -115,6 +118,25 @@ export function uniquePeers(peers: Peer[]): Peer[] {
       (a, b) =>
         Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name),
     );
+}
+
+export function deviceIdentityLabels(peers: Peer[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const names = new Map<string, Peer[]>();
+  for (const peer of peers) {
+    const name = peer.name.trim().toLowerCase();
+    const group = names.get(name) ?? [];
+    group.push(peer);
+    names.set(name, group);
+  }
+  for (const group of names.values()) {
+    if (group.length < 2) continue;
+    for (const peer of group) {
+      const suffix = peer.id.slice(-6);
+      labels.set(peer.id, group.some(other => other.id !== peer.id && other.id.endsWith(suffix)) ? peer.id : suffix);
+    }
+  }
+  return labels;
 }
 export function usePoll<T>(
   command: string,

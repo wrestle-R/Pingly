@@ -35,7 +35,7 @@ export function Panel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="wrap-anywhere">{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <CardContent>{children}</CardContent>
@@ -66,7 +66,7 @@ export function Action({
     [error, setError] = useState("");
   const guard = useRef(false);
   return (
-    <span className="inline-flex max-w-full flex-col gap-2">
+    <span className="inline-flex max-w-full flex-col items-start gap-2">
       <Button
         variant={variant}
         disabled={disabled || busy}
@@ -92,7 +92,7 @@ export function Action({
         {children}
       </Button>
       {error && (
-        <span role="alert" className="text-sm text-destructive">
+        <span role="alert" className="wrap-anywhere text-sm text-destructive">
           {error}
         </span>
       )}
@@ -163,7 +163,7 @@ export function Confirm({
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {error && (

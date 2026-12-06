@@ -7,6 +7,7 @@
 package org.kde.kdeconnect.ui.compose.extensions.device
 
 import org.kde.kdeconnect.Device
+import org.kde.kdeconnect.PairingHandler
 import org.kde.kdeconnect.ui.compose.model.device.DeviceUiModel
 import org.kde.kdeconnect_tp.R
 
@@ -16,5 +17,6 @@ fun Device.toUiModel() = DeviceUiModel(
     name = name,
     summaryRes = if (compareProtocolVersion() > 0) R.string.protocol_version_newer else 0,
     isReachable = isReachable,
-    isPaired = isPaired
+    isPaired = isPaired,
+    hasIncomingRequest = pairStatus == PairingHandler.PairState.RequestedByPeer
 )
