@@ -37,7 +37,7 @@ import { Devices } from "@/components/devices";
 import { Sharing } from "@/components/sharing";
 import { Inbox } from "@/components/inbox";
 import { Calls, Settings } from "@/components/settings";
-import { Panel, Message } from "@/components/common";
+import { Panel } from "@/components/common";
 import {
   usePoll,
   deviceIdentityLabels,
@@ -118,17 +118,41 @@ function Theme() {
     </DropdownMenu>
   );
 }
+const retainPairedDevices = (peers: Peer[]) => peers.filter(peer => peer.paired);
+
+function hidePrivateSnapshot(snapshot: FeatureSnapshot): FeatureSnapshot {
+  return {
+    ...snapshot,
+    private_hidden: true,
+    clipboard_available: false,
+    history: [],
+    transfers: [],
+    folders: {},
+    links: [],
+  };
+}
+
 export default function App() {
   const [page, setPage] = useState("overview"),
     [query, setQuery] = useState(""),
+    [settledQuery, setSettledQuery] = useState(""),
     [selectedPhone, setSelectedPhone] = useState<string>();
-  const peers = usePoll<Peer[]>("device_list"),
-    health = usePoll<Health>("health"),
-    owned = usePoll<boolean>("owns_lan"),
-    features = usePoll<FeatureSnapshot>("feature_snapshot", { query }, 2000);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const overview = page === "overview";
+  const searching = page === "inbox" && settledQuery !== query;
+  const peers = usePoll<Peer[]>("device_list", {}, 3000, { onError: retainPairedDevices }),
+    health = usePoll<Health>("health", {}, 3000, { enabled: overview }),
+    owned = usePoll<boolean>("owns_lan", {}, 3000, { enabled: overview }),
+    features = usePoll<FeatureSnapshot>(
+      "feature_snapshot", { query: page === "inbox" ? settledQuery : null }, 2000,
+      { enabled: overview || page === "sharing" || page === "inbox", onError: hidePrivateSnapshot },
+    );
   const selected = pages.find((p) => p.id === page)!;
   const list = uniquePeers(peers.data || []);
-  const connectedPeers = list.filter((peer) => peer.paired && peer.reachable);
+  const connectedPeers = peers.error ? [] : list.filter((peer) => peer.paired && peer.reachable);
   const connected = connectedPeers.length;
   const identityLabels = deviceIdentityLabels(list.filter((peer) => peer.paired));
   const openSharing = (id: string) => {
@@ -204,8 +228,9 @@ export default function App() {
           <div className="connection-status ml-auto">
             <span className={connected ? "status-dot online" : "status-dot"} />
             <span>
-              {connected
-                ? `${connected} device${connected === 1 ? "" : "s"} connected`
+              {peers.loading ? "Checking devices…"
+                : peers.error ? "Connection status unavailable"
+                : connected ? `${connected} device${connected === 1 ? "" : "s"} connected`
                 : "No device connected"}
             </span>
           </div>
@@ -219,6 +244,7 @@ export default function App() {
                 health={health.data}
                 owned={!!owned.data}
                 error={peers.error || health.error}
+                healthLoading={health.loading}
                 refresh={refresh}
                 onOpenSharing={openSharing}
                 snapshot={features.data}
@@ -227,7 +253,9 @@ export default function App() {
           )}
           {page === "inbox" && (
             <Inbox
-              snapshot={features.data}
+              snapshot={searching || features.error ? null : features.data}
+              loading={searching || features.loading}
+              error={searching ? "" : features.error}
               query={query}
               setQuery={setQuery}
               refresh={features.refresh}
@@ -237,6 +265,9 @@ export default function App() {
             <Sharing
               peers={list}
               snapshot={features.data}
+              loading={features.loading}
+              error={features.error}
+              connectionError={peers.error}
               refresh={refresh}
               selectedPhone={selectedPhone}
               onPairPhone={() => setPage("overview")}
@@ -244,10 +275,7 @@ export default function App() {
           )}
           {page === "calls" && <Calls />}
           {page === "settings" && <Settings />}
-          {features.error &&
-            page !== "overview" &&
-            page !== "calls" &&
-            page !== "settings" && <Message>{features.error}</Message>}
+
         </main>
       </SidebarInset>
     </SidebarProvider>

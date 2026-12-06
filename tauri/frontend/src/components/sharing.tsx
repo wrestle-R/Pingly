@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -27,14 +27,22 @@ import {
   usePoll,
   uniquePeers,
 } from "@/lib/native";
+type DesktopApps = ReturnType<typeof usePoll<[string, string][]>>;
+
 function SharingPeer({
   peer,
   identity,
+  apps,
+  requestApps,
+  snapshotError,
   snapshot,
   refresh,
 }: {
   peer: Peer;
   identity?: string;
+  apps: DesktopApps;
+  requestApps: () => void;
+  snapshotError: string;
   snapshot: FeatureSnapshot;
   refresh: () => void;
 }) {
@@ -46,7 +54,10 @@ function SharingPeer({
     [search, setSearch] = useState(""),
     [text, setText] = useState("");
   const guard = useRef(false);
-  const apps = usePoll<[string, string][]>("desktop_apps", {}, 60000);
+  const locked = snapshot.private_hidden && !snapshotError;
+  useEffect(() => {
+    if (locked) setText("");
+  }, [locked]);
   async function save(next: Policy) {
     if (guard.current) return;
     guard.current = true;
@@ -209,7 +220,9 @@ function SharingPeer({
         </CollapsibleContent>
       </Collapsible>
       <Message>{error}</Message>
-      <Collapsible className="section-divider">
+      <Collapsible className="section-divider" onOpenChange={open => {
+        if (open) requestApps();
+      }}>
         <CollapsibleTrigger asChild>
           <Button variant="outline">
             Desktop notification apps · {policy.desktop_apps.includes("*") ? "All apps" : `${policy.desktop_apps.length} selected`}
@@ -226,6 +239,7 @@ function SharingPeer({
             onChange={(e) => setSearch(e.target.value)}
           />
           <div className="max-h-64 overflow-auto flex flex-col gap-3">
+            {apps.loading && <p role="status" className="text-sm text-muted-foreground">Loading desktop apps…</p>}
             {apps.error && <Message>{apps.error}</Message>}
             {apps.data
               ?.filter(([id, name]) =>
@@ -256,6 +270,9 @@ function SharingPeer({
           <Button variant="ghost">Enter text manually</Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-3">
+          {snapshot.private_hidden ? (
+            <Message>{locked ? "Unlock this laptop to enter clipboard text." : "Waiting for clipboard status."}</Message>
+          ) : (
           <FieldGroup>
         <Field>
           <FieldLabel htmlFor={`clipboard-${peer.id}`}>
@@ -278,6 +295,7 @@ function SharingPeer({
           Send clipboard text
         </Action>
           </FieldGroup>
+          )}
         </CollapsibleContent>
       </Collapsible>
     </Panel>
@@ -286,28 +304,44 @@ function SharingPeer({
 export function Sharing({
   peers,
   snapshot,
+  loading = false,
+  error = "",
+  connectionError = "",
   refresh,
   onPairPhone,
   selectedPhone,
 }: {
   peers: Peer[];
   snapshot: FeatureSnapshot | null;
+  loading?: boolean;
+  error?: string;
+  connectionError?: string;
   refresh: () => void;
   onPairPhone?: () => void;
   selectedPhone?: string;
 }) {
+  const [appsRequested, setAppsRequested] = useState(false);
+  const apps = usePoll<[string, string][]>("desktop_apps", {}, null, { enabled: appsRequested });
+  const requestApps = () => {
+    setAppsRequested(true);
+    if (apps.error) apps.refresh();
+  };
   const paired = uniquePeers(peers).filter(peer => peer.paired);
   const labels = deviceIdentityLabels(paired);
   const connected = paired.filter(peer => peer.reachable)
     .sort((a, b) => Number(b.id === selectedPhone) - Number(a.id === selectedPhone));
   const offline = paired.filter(peer => !peer.reachable);
   const renderPeer = (peer: Peer, current: FeatureSnapshot) => (
-    <SharingPeer key={peer.id} peer={peer} identity={labels.get(peer.id)} snapshot={current} refresh={refresh} />
+    <SharingPeer key={peer.id} peer={peer} identity={labels.get(peer.id)} apps={apps} requestApps={requestApps} snapshotError={error} snapshot={current} refresh={refresh} />
   );
   return (
     <div className="flex flex-col gap-6">
-      {!snapshot ? (
-        <Message>Sharing is unavailable. Check the connection service.</Message>
+      {error && <Message>{error}</Message>}
+      {connectionError && connectionError !== error && <Message>{connectionError}</Message>}
+      {loading ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading sharing…</p>
+      ) : !snapshot ? (
+        !error && <Message>Sharing is unavailable. Check the connection service.</Message>
       ) : (
         <>
           {connected.map(peer => renderPeer(peer, snapshot))}

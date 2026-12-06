@@ -172,10 +172,10 @@ fn owns_lan(state: State<'_, Arc<service::NativeService>>) -> bool {
 #[tauri::command]
 async fn feature_snapshot(
     state: State<'_, Arc<runtime::Runtime>>,
-    query: String,
+    query: Option<String>,
 ) -> Result<runtime::Snapshot, String> {
     let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || state.snapshot(&query))
+    tauri::async_runtime::spawn_blocking(move || state.snapshot(query.as_deref()))
         .await
         .map_err(|_| "Could not read inbox")?
 }

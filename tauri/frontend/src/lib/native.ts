@@ -141,16 +141,23 @@ export function deviceIdentityLabels(peers: Peer[]): Map<string, string> {
 export function usePoll<T>(
   command: string,
   args: Record<string, unknown> = {},
-  interval = 3000,
+  interval: number | null = 3000,
+  { enabled = true, onError }: {
+    enabled?: boolean;
+    onError?: (data: T) => T | null;
+  } = {},
 ) {
   const key = JSON.stringify(args);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{
+    command: string;
+    key: string;
     data: T | null;
     error: string;
-    loading: boolean;
-  }>({ data: null, error: "", loading: true });
+  }>();
+  useEffect(() => setState(undefined), [command, key, enabled]);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true,
       pending = false;
     const load = async () => {
@@ -158,22 +165,36 @@ export function usePoll<T>(
       pending = true;
       try {
         const data = await invoke<T>(command, JSON.parse(key));
-        if (alive) setState({ data, error: "", loading: false });
+        if (alive) setState({ command, key, data, error: "" });
       } catch (error) {
-        if (alive)
-          setState({ data: null, error: errorText(error), loading: false });
+        if (alive) {
+          setState(previous => ({
+            command,
+            key,
+            data: previous?.command === command && previous.key === key && previous.data != null
+              ? onError?.(previous.data) ?? null
+              : null,
+            error: errorText(error),
+          }));
+        }
       } finally {
         pending = false;
       }
     };
     void load();
-    const timer = setInterval(load, interval);
-    document.addEventListener("visibilitychange", load);
+    const timer = interval === null ? undefined : setInterval(load, interval);
+    if (interval !== null) document.addEventListener("visibilitychange", load);
     return () => {
       alive = false;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [command, key, interval, revision]);
-  return { ...state, refresh: () => setRevision((value) => value + 1) };
+  }, [command, key, interval, revision, enabled, onError]);
+  const current = enabled && state?.command === command && state.key === key ? state : undefined;
+  return {
+    data: current?.data ?? null,
+    error: current?.error ?? "",
+    loading: !current,
+    refresh: () => setRevision(value => value + 1),
+  };
 }

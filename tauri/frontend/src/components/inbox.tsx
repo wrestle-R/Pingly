@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -11,6 +11,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Action, Confirm, Panel, Message } from "./common";
 import { invoke, type Notice, type FeatureSnapshot } from "@/lib/native";
+const codeLabel = String.raw`\b(?:OTP|(?:verification|security|login|one[- ]time) code|passcode)\b`;
+const codeContext = new RegExp(codeLabel, "i");
+const labeledCode = new RegExp(
+  String.raw`${codeLabel}(?: is)?\s*:?\s*(\d{4,8})\b|\b(\d{4,8})\s+is (?:your |the )?${codeLabel}`,
+  "i",
+);
+
 function Notification({
   item,
   locked = false,
@@ -19,6 +26,7 @@ function Notification({
   locked?: boolean;
 }) {
   const [reply, setReply] = useState("");
+  const replyId = useId();
   const act = (action: string) =>
     invoke("feature_action", {
       deviceId: item.peer,
@@ -30,7 +38,9 @@ function Notification({
         ...(action === "reply" ? { text: reply } : {}),
       },
     });
-  const otp = item.body.match(/\b\d{4,8}\b/);
+  const code = item.body.match(labeledCode);
+  const otp = code?.[1] ?? code?.[2]
+    ?? (codeContext.test(item.title) ? item.body.match(/^\s*(\d{4,8})\s*$/)?.[1] : undefined);
   return (
     <article className="notice">
       <div className="flex items-center justify-between gap-3">
@@ -56,7 +66,7 @@ function Notification({
           </>
         )}
         {otp && !locked && (
-          <Action action={() => navigator.clipboard.writeText(otp[0])}>
+          <Action action={() => navigator.clipboard.writeText(otp)}>
             Copy code
           </Action>
         )}
@@ -64,9 +74,9 @@ function Notification({
       {item.active && !locked && item.reply && (
         <FieldGroup className="mt-4">
           <Field>
-            <FieldLabel htmlFor={`reply-${item.source}`}>Reply</FieldLabel>
+            <FieldLabel htmlFor={replyId}>Reply</FieldLabel>
             <Textarea
-              id={`reply-${item.source}`}
+              id={replyId}
               value={reply}
               maxLength={4096}
               onChange={(e) => setReply(e.target.value)}
@@ -88,11 +98,15 @@ function Notification({
 }
 export function Inbox({
   snapshot,
+  loading = false,
+  error = "",
   query,
   setQuery,
   refresh,
 }: {
   snapshot: FeatureSnapshot | null;
+  loading?: boolean;
+  error?: string;
   query: string;
   setQuery: (query: string) => void;
   refresh: () => void;
@@ -126,8 +140,10 @@ export function Inbox({
           }}
         />
       </div>
-      {!snapshot ? (
-        <Message>Inbox unavailable. Check your connection.</Message>
+      {loading ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading inbox…</p>
+      ) : !snapshot ? (
+        <Message>{error || "Inbox unavailable. Check your connection."}</Message>
       ) : visible.length ? (
         <>
           {snapshot.private_hidden && (
@@ -138,7 +154,7 @@ export function Inbox({
           )}
           {visible.map((item) => (
             <Notification
-              key={`${item.peer}-${item.source}-${item.version}`}
+              key={JSON.stringify([item.peer, item.source, item.version, snapshot.private_hidden])}
               item={item}
               locked={snapshot.private_hidden}
             />

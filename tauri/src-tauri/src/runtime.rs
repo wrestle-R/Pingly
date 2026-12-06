@@ -406,17 +406,18 @@ impl Runtime {
         )
         .ok();
     }
-    pub fn snapshot(&self, query: &str) -> Result<Snapshot, String> {
-        if query.len() > 1024 {
+    pub fn snapshot(&self, query: Option<&str>) -> Result<Snapshot, String> {
+        if query.is_some_and(|value| value.len() > 1024) {
             return Err("Search is too long".into());
         }
         let mut s = self.store.lock().map_err(|_| "Storage busy")?;
         let open = unlocked();
-        let history = s
-            .search(query, now())
-            .into_iter()
-            .filter(|n| open || s.policies.get(&n.peer).is_some_and(|p| p.show_locked))
-            .collect();
+        let history = query.map_or_else(Vec::new, |query| {
+            s.search(query, now())
+                .into_iter()
+                .filter(|n| open || s.policies.get(&n.peer).is_some_and(|p| p.show_locked))
+                .collect()
+        });
         let hidden = !open;
         let live = self.live.lock().map_err(|_| "Session busy")?;
         Ok(Snapshot {
@@ -426,12 +427,15 @@ impl Runtime {
             battery: live.battery.clone(),
             clipboard_available: !hidden && live.clipboard.is_some(),
             private_hidden: hidden,
-            transfers: self
-                .transfers
-                .lock()
-                .map_err(|_| "Transfer state busy")?
-                .snapshot(),
-            folders: if hidden {
+            transfers: if hidden || query.is_some() {
+                vec![]
+            } else {
+                self.transfers
+                    .lock()
+                    .map_err(|_| "Transfer state busy")?
+                    .snapshot()
+            },
+            folders: if hidden || query.is_some() {
                 BTreeMap::new()
             } else {
                 self.folders
@@ -439,7 +443,7 @@ impl Runtime {
                     .map_err(|_| "Folder state busy")?
                     .clone()
             },
-            links: if hidden {
+            links: if hidden || query.is_some() {
                 vec![]
             } else {
                 self.links.lock().map_err(|_| "Link state busy")?.clone()

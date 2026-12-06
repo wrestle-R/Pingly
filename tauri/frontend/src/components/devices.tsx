@@ -135,6 +135,7 @@ function Device({ peer, identity, refresh, onOpenSharing, snapshot }: {
 export function Devices({
   peers,
   health,
+  healthLoading = false,
   owned,
   error,
   refresh,
@@ -143,6 +144,7 @@ export function Devices({
 }: {
   peers: Peer[] | null;
   health: Health | null;
+  healthLoading?: boolean;
   owned: boolean;
   error: string;
   refresh: () => void;
@@ -197,10 +199,10 @@ export function Devices({
             ? "Connection service running"
             : health
               ? "Connection service stopped"
-              : "Connection service status unavailable"}
+              : healthLoading ? "Checking connection service…" : "Connection service status unavailable"}
         </span>
         <div className="action-row">
-          {!serviceRunning && (
+          {!serviceRunning && !healthLoading && (
             <Action action={() => invoke("start_lan")} variant="default" done={refresh}>
               Start connection service
             </Action>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Devices } from "./components/devices";
 import { Inbox } from "./components/inbox";
@@ -293,6 +293,115 @@ describe("native frontend safety boundaries", () => {
       (screen.getByLabelText("Text to send to the phone clipboard") as HTMLInputElement).value,
     ).toBe("https://example.com");
   });
+  it("loads desktop apps on demand and hides private sharing content while polling recovers", async () => {
+    const user = userEvent.setup();
+    const sharingSnapshot: FeatureSnapshot = { ...snapshot, links: [["one", "https://example.test/private"]] };
+    let result: FeatureSnapshot | undefined = sharingSnapshot;
+    let peerListAvailable = true;
+    native.mockImplementation(async command => {
+      switch (command) {
+        case "device_list":
+          if (!peerListAvailable) throw "Could not check devices";
+          return [phone];
+        case "health": return { native_service: true };
+        case "desktop_apps": return [["synthetic", "Synthetic app"]];
+        case "feature_snapshot":
+          if (!result) throw "Storage busy";
+          return result;
+        default: return false;
+      }
+    });
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Files & clipboard" }));
+    expect(await screen.findByText("https://example.test/private")).toBeTruthy();
+    expect(native.mock.calls.some(([command]) => command === "desktop_apps")).toBe(false);
+    const apps = screen.getByRole("button", { name: /Desktop notification apps/ });
+    await user.click(apps);
+    expect(await screen.findByLabelText("Synthetic app")).toBeTruthy();
+    await user.click(apps);
+    await user.click(apps);
+    expect(await screen.findByLabelText("Synthetic app")).toBeTruthy();
+    expect(native.mock.calls.filter(([command]) => command === "desktop_apps")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Enter text manually" }));
+    const draft = () => screen.queryByLabelText<HTMLTextAreaElement>("Text to send to the phone clipboard");
+    await user.type(draft()!, "a draft");
+
+    native.mockClear();
+    result = undefined;
+    peerListAvailable = false;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(screen.getByText("Storage busy")).toBeTruthy();
+    expect(screen.queryByText("https://example.test/private")).toBeNull();
+    expect(draft()).toBeNull();
+    expect(native.mock.calls.some(([command]) => command === "health" || command === "owns_lan")).toBe(false);
+
+    result = sharingSnapshot;
+    peerListAvailable = true;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(draft()?.value).toBe("a draft");
+    result = { ...snapshot, private_hidden: true };
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(draft()).toBeNull();
+    result = sharingSnapshot;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(draft()?.value).toBe("");
+  });
+
+  it("debounces inbox search and discards late results for a previous query", async () => {
+    const user = userEvent.setup();
+    const notice = (body: string) => ({
+      peer: "one", source: "one", version: "1", app: "Synthetic", sender: "",
+      title: "Test", body, received: 0, conversation: "", active: true, reply: true, read: false,
+    });
+    let finishOld: (value: FeatureSnapshot) => void = () => {};
+    native.mockImplementation(async (command, args) => {
+      if (command === "device_list") return [];
+      if (command !== "feature_snapshot") return false;
+      const query = args && "query" in args ? args.query : undefined;
+      switch (query) {
+        case "first":
+          return new Promise<FeatureSnapshot>(resolve => { finishOld = resolve; });
+        case "latest":
+          return { ...snapshot, history: [notice("Latest result")] };
+        default:
+          return { ...snapshot, history: query === "" ? [notice("Initial result")] : [] };
+      }
+    });
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Inbox" }));
+    expect(await screen.findByText("Initial result")).toBeTruthy();
+    const search = screen.getByRole("searchbox");
+    native.mockClear();
+    fireEvent.change(search, { target: { value: "f" } });
+    fireEvent.change(search, { target: { value: "first" } });
+    expect(screen.getByText("Loading inbox…")).toBeTruthy();
+    expect(screen.queryByText("Initial result")).toBeNull();
+    await waitFor(() => expect(native).toHaveBeenCalledWith("feature_snapshot", { query: "first" }));
+    expect(native).not.toHaveBeenCalledWith("feature_snapshot", { query: "f" });
+    fireEvent.change(search, { target: { value: "latest" } });
+    expect(await screen.findByText("Latest result")).toBeTruthy();
+    await act(async () => finishOld({ ...snapshot, history: [notice("Old result")] }));
+    expect(screen.queryByText("Old result")).toBeNull();
+    expect(screen.getByText("Latest result")).toBeTruthy();
+  });
+
+  it("offers code copy only in an OTP context and labels each peer's reply independently", async () => {
+    const user = userEvent.setup();
+    const item = {
+      peer: "one", source: "same", version: "1", app: "Synthetic", sender: "",
+      title: "Test", body: "Order number 739201", received: 0, conversation: "",
+      active: true, reply: true, read: false,
+    };
+    render(<Inbox snapshot={{ ...snapshot, history: [
+      item, { ...item, peer: "two", body: "Your verification code is 408227" },
+    ] }} query="" setQuery={() => {}} refresh={refresh} />);
+    const replies = screen.getAllByLabelText("Reply");
+    expect(replies).toHaveLength(2);
+    expect(replies[0].id).not.toBe(replies[1].id);
+    await user.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(await navigator.clipboard.readText()).toBe("408227");
+  });
+
   it("clears downloaded approval when a new update check fails", async () => {
     const user = userEvent.setup();
     native.mockImplementation(async (command) => {
