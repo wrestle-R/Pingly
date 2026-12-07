@@ -7,6 +7,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import org.kde.kdeconnect_tp.R
 
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -74,7 +75,8 @@ class InboxFragment:Fragment(){
         })
         layout.addView(rows)
         search.addTextChangedListener {
-            pendingSearch?.let { mainHandler.removeCallbacks(it) }
+            if (!isResumed) return@addTextChangedListener
+            cancelPendingSearch()
             val next = Runnable { render() }
             pendingSearch = next
             mainHandler.postDelayed(next, 150)
@@ -82,17 +84,38 @@ class InboxFragment:Fragment(){
         return ScrollView(context).apply {addView(layout)}
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
+    private fun cancelPendingSearch() {
+        pendingSearch?.let { mainHandler.removeCallbacks(it) }
+        pendingSearch = null
+    }
+
+    override fun onResume() {
+        super.onResume()
         render()
+    }
+
+    override fun onPause() {
+        cancelPendingSearch()
+        loadGeneration++
+        super.onPause()
+    }
+
+    override fun onStop() {
+        rowsView?.removeAllViews()
+        super.onStop()
     }
 
     private fun render(){
         val context = context ?: return
         val rows = rowsView ?: return
+        cancelPendingSearch()
         val generation = ++loadGeneration
         val query = searchView?.text?.toString().orEmpty()
         val appContext = context.applicationContext
+        val keyguard = appContext.getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isDeviceLocked != false) {
+            rows.removeAllViews()
+        }
         val cardRadius = 20 * resources.displayMetrics.density
         val cardMargin = (12 * resources.displayMetrics.density).toInt()
         val cardPadding = (18 * resources.displayMetrics.density).toInt()
@@ -105,12 +128,13 @@ class InboxFragment:Fragment(){
         }
         viewLifecycleOwner.lifecycleScope.launch {
             val (healthy, items, locked) = withContext(Dispatchers.IO) {
-                val isHealthy = LocalInbox.storageHealthy(appContext)
-                val results = LocalInbox.search(appContext, query)
-                val isLocked = appContext.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked
-                Triple(isHealthy, results, isLocked)
+                LocalInbox.search(appContext, query)
             }
             if (generation != loadGeneration || view == null || !isAdded) return@launch
+            if ((keyguard?.isDeviceLocked != false) != locked) {
+                render()
+                return@launch
+            }
             rows.removeAllViews()
             if (!healthy || items.isEmpty()) {
                 val message = when {
@@ -146,8 +170,7 @@ class InboxFragment:Fragment(){
     }
 
     override fun onDestroyView() {
-        pendingSearch?.let { mainHandler.removeCallbacks(it) }
-        pendingSearch = null
+        cancelPendingSearch()
         loadGeneration++
         rowsView = null
         searchView = null

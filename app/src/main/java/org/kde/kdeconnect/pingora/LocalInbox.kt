@@ -103,10 +103,20 @@ object LocalInbox {
         return copy
     }
 
-    @Synchronized fun search(context:Context,query:String):List<JSONObject> {
-        init(context);prune()
-        val locked=context.getSystemService(KeyguardManager::class.java).isDeviceLocked
-        return items.asReversed().filter {(!locked||SharingPolicy.preferences(context).getBoolean("${it.optString("peer")}.show_locked",false))&&(query.isEmpty()||listOf("title","sender","body","app").any {field->it.optString(field).contains(query,ignoreCase=true)})}.map {copyEntry(it)}
+    data class SearchResult(val healthy: Boolean, val items: List<JSONObject>, val locked: Boolean)
+
+    @Synchronized fun search(context: Context, query: String): SearchResult {
+        init(context)
+        prune()
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
+        val preferences = SharingPolicy.preferences(context)
+        val matches = items.asReversed().asSequence().filter { item ->
+            val visible = !locked || preferences.getBoolean("${item.optString("peer")}.show_locked", false)
+            visible && (query.isEmpty() || listOf("title", "sender", "body", "app").any { field ->
+                item.optString(field).contains(query, ignoreCase = true)
+            })
+        }.map(::copyEntry).toList()
+        return SearchResult(healthy, matches, locked)
     }
     @Synchronized fun clear(context:Context) {init(context);items.clear();healthy=true;schedule()}
     @Synchronized fun storageHealthy(context:Context):Boolean{init(context);return healthy}
