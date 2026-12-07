@@ -1322,3 +1322,87 @@ pub fn validate_url(value: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported() {
+        const HEADLESS_CHILD: &str = "PINGLY_TEST_HEADLESS_CLIPBOARD";
+        const WAYLAND_CHILD: &str = "PINGLY_TEST_WAYLAND_CLIPBOARD";
+        let receipt = "c15a1915-e6da-4cdf-826c-e7d964f9d706";
+
+        if std::env::var_os(HEADLESS_CHILD).is_some() {
+            assert!(!crate::system::supports_clipboard_images());
+            let dir = std::env::temp_dir().join(format!("pingly-rt-headless-{}", std::process::id()));
+            let runtime = Runtime::open(dir.clone(), dir.join("dl")).unwrap();
+            runtime
+                .store
+                .lock()
+                .unwrap()
+                .policies
+                .insert("peer".into(), Policy::default());
+            runtime
+                .live
+                .lock()
+                .unwrap()
+                .remote_policies
+                .insert("peer".into(), Policy::default());
+            let response = runtime.receive_clipboard_image(
+                "peer",
+                "clipboard_image",
+                &json!({"receipt": receipt, "mime": "image/png", "size": 16}),
+            );
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!(
+                response,
+                Some(json!({"receipt": receipt, "result": "failed", "reason": "headless"}))
+            );
+            return;
+        }
+
+        if std::env::var_os(WAYLAND_CHILD).is_some() {
+            assert!(crate::system::supports_clipboard_images());
+            return;
+        }
+
+        let headless_dir =
+            std::env::temp_dir().join(format!("pingly-rt-empty-run-{}", std::process::id()));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::tests::headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported",
+            ])
+            .env(HEADLESS_CHILD, "1")
+            .env("XDG_RUNTIME_DIR", &headless_dir)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        if PathBuf::from("/usr/bin/wl-copy").is_file() {
+            let runtime_dir =
+                std::env::temp_dir().join(format!("pingly-rt-wayland-{}", std::process::id()));
+            fs::create_dir_all(&runtime_dir).unwrap();
+            let socket_path = runtime_dir.join("wayland-pingly-test");
+            let listener = UnixListener::bind(&socket_path).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::tests::headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported",
+                ])
+                .env(WAYLAND_CHILD, "1")
+                .env("XDG_RUNTIME_DIR", &runtime_dir)
+                .env("WAYLAND_DISPLAY", "wayland-pingly-test")
+                .env_remove("DISPLAY")
+                .status()
+                .unwrap();
+            drop(listener);
+            let _ = fs::remove_dir_all(&runtime_dir);
+            assert!(status.success());
+        }
+    }
+}
