@@ -198,11 +198,8 @@ class Device : PacketReceiver {
 
     fun unpair() = pairingHandler.unpair()
 
-    /* This method is called after accepting pair request form GUI */
-    fun acceptPairing() {
-        Log.i("Device", "Accepted pair request started by the other device")
-        pairingHandler.acceptPairing()
-    }
+    fun acceptPairing(expectedVerification: String): Boolean =
+        pairingHandler.acceptPairing(expectedVerification)
 
     /* This method is called after rejecting pairing from GUI */
     fun cancelPairing() {
@@ -282,27 +279,23 @@ class Device : PacketReceiver {
             PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        fun pairingAction(accept: Boolean, requestCode: Int): PendingIntent {
-            val action = PairingActionReceiver.intent(context, deviceId, token, accept)
-            return PendingIntent.getBroadcast(
-                context,
-                requestCode,
-                action,
-                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-        val acceptedPendingIntent = pairingAction(accept = true, requestCode = 2)
-        val rejectedPendingIntent = pairingAction(accept = false, requestCode = 4)
+        val rejectedPendingIntent = PendingIntent.getBroadcast(
+            context,
+            4,
+            PairingActionReceiver.rejectIntent(context, deviceId, token),
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val res = context.resources
 
         val noti = NotificationCompat.Builder(context, NotificationHelper.Channels.DEFAULT)
             .setContentTitle(res.getString(R.string.pairing_request_from, name))
-            .setContentText(res.getString(R.string.pairing_verification_code, verificationKey))
+            .setContentText(res.getString(R.string.pairing_notification_review_message))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setTicker(res.getString(R.string.pair_requested))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
-            .addAction(R.drawable.ic_accept_pairing_24dp, res.getString(R.string.pairing_accept), acceptedPendingIntent)
+            .addAction(R.drawable.ic_key, res.getString(R.string.pairing_review), pendingIntent)
             .addAction(R.drawable.ic_reject_pairing_24dp, res.getString(R.string.pairing_reject), rejectedPendingIntent)
             .setAutoCancel(true)
             .setDefaults(Notification.DEFAULT_ALL)
@@ -310,12 +303,12 @@ class Device : PacketReceiver {
         notificationManager.notify(notificationId, noti)
     }
 
-    internal fun respondToPairingNotification(token: String, accept: Boolean) {
+    internal fun rejectPairingNotification(token: String) {
         if (!isReachable || pairStatus != PairingHandler.PairState.RequestedByPeer) return
         // Compare value equality first. AtomicReference uses reference identity for the consume step.
         val pending = pairingNotificationToken.get() ?: return
         if (pending != token || !pairingNotificationToken.compareAndSet(pending, null)) return
-        if (accept) acceptPairing() else cancelPairing()
+        cancelPairing()
     }
 
     fun hidePairingNotification() {
@@ -328,6 +321,7 @@ class Device : PacketReceiver {
         get() = links.isNotEmpty()
 
     fun addLink(link: BaseLink) {
+        if (links.contains(link)) return
         var unsent = emptyList<NetworkPacketWithCallback>()
         synchronized(sendChannel) {
             if (sendCoroutine == null) {

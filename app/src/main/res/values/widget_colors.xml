@@ -6,5 +6,12 @@
     <color name="widget_on_button">#FFFFFF</color>
     <string name="pingora_clipboard_widget_description">Send copied text or images to your laptop.</string>
     <string name="pingora_laptop_widget_description">See your paired devices and their connection status.</string>
-    <string name="pingora_resume_widget_description">Wake your InstaBox through an authorized Pingly desktop.</string>
+    <string name="pingora_file_send_widget">Send file</string>
+    <string name="pingora_file_send_widget_description">Choose a file to send to your laptop.</string>
+    <string name="pingora_file_send_add_widget">Add Send file widget</string>
+    <string name="pingora_file_send_pair">Pair a laptop in Pingly to send files.</string>
+    <string name="pingora_file_send_open_pingly">Open Pingly</string>
+    <string name="pingora_file_send_choose">Send file to</string>
+    <string name="pingora_file_send_locked">Unlock to send files.</string>
+    <string name="pingora_file_send_unavailable">Reconnect your laptop and enable file sharing on both devices.</string>
 </resources>

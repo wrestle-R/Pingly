@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboardIcon,
   InboxIcon,
@@ -7,7 +7,6 @@ import {
   Settings2Icon,
   SunMoonIcon,
   ChevronDownIcon,
-  ShieldCheckIcon,
 } from "lucide-react";
 import {
   SidebarProvider,
@@ -23,6 +22,7 @@ import {
   SidebarFooter,
   SidebarInset,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import {
   DropdownMenu,
@@ -34,49 +34,43 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Devices } from "@/components/devices";
 import { Sharing } from "@/components/sharing";
 import { Inbox } from "@/components/inbox";
 import { Calls, Settings } from "@/components/settings";
-import { Panel, Message } from "@/components/common";
+import { Panel } from "@/components/common";
 import {
   usePoll,
+  deviceIdentityLabels,
   uniquePeers,
   type Peer,
   type FeatureSnapshot,
-  type Health,
 } from "@/lib/native";
 const pages = [
   {
     id: "overview",
     name: "Devices",
     icon: LayoutDashboardIcon,
-    description: "One space for the devices you trust.",
   },
   {
     id: "inbox",
     name: "Inbox",
     icon: InboxIcon,
-    description: "The conversations that came with you.",
   },
   {
     id: "sharing",
     name: "Files & clipboard",
     icon: ArrowLeftRightIcon,
-    description: "Send a little. Share what you choose.",
   },
   {
     id: "calls",
     name: "Calls",
     icon: PhoneIcon,
-    description: "Your phone calls, on a supported setup.",
   },
   {
     id: "settings",
     name: "Settings",
     icon: Settings2Icon,
-    description: "Make this space yours.",
   },
 ];
 function Theme() {
@@ -124,43 +118,94 @@ function Theme() {
     </DropdownMenu>
   );
 }
+const retainPairedDevices = (peers: Peer[]) => peers.filter(peer => peer.paired);
+
+function hidePrivateSnapshot(snapshot: FeatureSnapshot): FeatureSnapshot {
+  return {
+    ...snapshot,
+    private_hidden: true,
+    clipboard_available: false,
+    history: [],
+    transfers: [],
+    folders: {},
+    links: [],
+  };
+}
+
 export default function App() {
+  return (
+    <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
+      <Workspace />
+    </SidebarProvider>
+  );
+}
+
+function Workspace() {
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const focusDestination = useRef(false);
   const [page, setPage] = useState("overview"),
-    [query, setQuery] = useState("");
-  const peers = usePoll<Peer[]>("device_list"),
-    health = usePoll<Health>("health"),
-    owned = usePoll<boolean>("owns_lan"),
-    features = usePoll<FeatureSnapshot>("feature_snapshot", { query }, 2000);
+    [query, setQuery] = useState(""),
+    [settledQuery, setSettledQuery] = useState(""),
+    [selectedPhone, setSelectedPhone] = useState<string>();
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const overview = page === "overview";
+  const searching = page === "inbox" && settledQuery !== query;
+  const peers = usePoll<Peer[]>("device_list", {}, 3000, { onError: retainPairedDevices });
   const selected = pages.find((p) => p.id === page)!;
-  const list = uniquePeers(peers.data || []),
-    connected = list.filter((p) => p.paired && p.reachable).length;
+  const list = uniquePeers(peers.data || []);
+  const connectedPeers = peers.error ? [] : list.filter((peer) => peer.paired && peer.reachable);
+  const connected = connectedPeers.length;
+  const lan = usePoll<boolean>("lan_running", {}, 3000, { enabled: overview });
+  const owned = usePoll<boolean>("owns_lan", {}, 3000, { enabled: overview });
+  const features = usePoll<FeatureSnapshot>(
+    "feature_snapshot", { query: page === "inbox" ? settledQuery : null }, 2000,
+    { enabled: (overview && connected > 0) || page === "sharing" || page === "inbox", onError: hidePrivateSnapshot },
+  );
+  const identityLabels = deviceIdentityLabels(list.filter((peer) => peer.paired));
+  const navigate = (destination: string) => {
+    setPage(destination);
+    if (isMobile && openMobile) {
+      focusDestination.current = true;
+      setOpenMobile(false);
+    }
+  };
+  const openSharing = (id: string) => {
+    setSelectedPhone(id);
+    navigate("sharing");
+  };
   const refresh = () => {
     peers.refresh();
-    health.refresh();
+    lan.refresh();
     owned.refresh();
     features.refresh();
   };
   return (
-    <SidebarProvider>
-      <Sidebar>
-        <SidebarHeader className="p-6">
+    <>
+      <Sidebar onMobileCloseAutoFocus={event => {
+        event.preventDefault();
+        (focusDestination.current ? heading.current : sidebarTrigger.current)?.focus();
+        focusDestination.current = false;
+      }}>
+        <SidebarHeader className="p-4">
           <a
             href="#overview"
             onClick={(event) => {
               event.preventDefault();
-              setPage("overview");
+              navigate("overview");
             }}
             className="brand"
           >
-            <img src="./brand/pingly.svg" alt="" className="size-10" />
-            <span>
-              Pingly<small>Phone meets laptop.</small>
-            </span>
+            <img src="./brand/pingly.svg" alt="" className="size-8" />
+            <span>Pingly</span>
           </a>
         </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>Your space</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {pages.map((item) => (
@@ -168,7 +213,7 @@ export default function App() {
                     <SidebarMenuButton
                       isActive={page === item.id}
                       aria-current={page === item.id ? "page" : undefined}
-                      onClick={() => setPage(item.id)}
+                      onClick={() => navigate(item.id)}
                     >
                       <item.icon />
                       <span>{item.name}</span>
@@ -178,67 +223,63 @@ export default function App() {
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          <SidebarGroup>
+          {connected > 0 && <SidebarGroup>
             <SidebarGroupLabel>Connected</SidebarGroupLabel>
             <SidebarGroupContent><SidebarMenu>
-              {list.filter(peer=>peer.paired && peer.reachable).map(peer=><SidebarMenuItem key={peer.id}>
-                <SidebarMenuButton onClick={()=>setPage("sharing")}><span className="status-dot online" /><span>{peer.name}</span></SidebarMenuButton>
-              </SidebarMenuItem>)}
-              {!connected && <p className="px-3 py-2 text-xs text-muted-foreground">No device connected</p>}
+              {connectedPeers.map((peer) => {
+                const identity = identityLabels.get(peer.id);
+                const label = identity ? `${peer.name} (${identity})` : peer.name;
+                return (
+                  <SidebarMenuItem key={peer.id}>
+                    <SidebarMenuButton title={label} onClick={() => openSharing(peer.id)}>
+                      <span className="status-dot online shrink-0" />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
             </SidebarMenu></SidebarGroupContent>
-          </SidebarGroup>
+          </SidebarGroup>}
         </SidebarContent>
         <SidebarFooter className="gap-4 p-5">
-          <div className="connection-status">
-            <span className={connected ? "status-dot online" : "status-dot"} />
-            <span>
-              {connected
-                ? `${connected} device${connected === 1 ? "" : "s"} connected`
-                : "Waiting for a connection"}
-            </span>
-          </div>
           <Theme />
-          <p className="text-xs text-muted-foreground">
-            Yours to connect. Yours to control.
-          </p>
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
         <header className="workspace-topbar">
-          <SidebarTrigger />
-          <span className="text-sm text-muted-foreground">Your workspace</span>
-          <Badge variant="outline" className="ml-auto">
-            Local connection
-          </Badge>
+          <SidebarTrigger ref={sidebarTrigger} />
+          <div className="connection-status ml-auto">
+            <span className={connected ? "status-dot online" : "status-dot"} />
+            <span>
+              {peers.loading ? "Checking devices…"
+                : peers.error ? "Connection status unavailable"
+                : connected ? `${connected} device${connected === 1 ? "" : "s"} connected`
+                : "No device connected"}
+            </span>
+          </div>
         </header>
         <main className="workspace">
-          <div className="page-heading">
-            <div>
-
-              <h1>{selected.name}</h1>
-              <p>{selected.description}</p>
-            </div>
-            <div className="trust-note">
-              <ShieldCheckIcon className="size-4" />
-              <span>
-                {connected ? "Paired by you" : "Approval on both devices"}
-              </span>
-            </div>
-          </div>
+          <h1 ref={heading} tabIndex={-1} className="page-heading">{selected.name}</h1>
           {page === "overview" && (
             <>
               <Devices
                 peers={peers.data}
-                health={health.data}
+                lanRunning={lan.data}
                 owned={!!owned.data}
-                error={peers.error || health.error}
+                error={peers.error || lan.error}
+                peersLoading={peers.loading}
+                lanLoading={lan.loading}
                 refresh={refresh}
+                onOpenSharing={openSharing}
+                snapshot={features.data}
               />
             </>
           )}
           {page === "inbox" && (
             <Inbox
-              snapshot={features.data}
+              snapshot={searching || features.error ? null : features.data}
+              loading={searching || features.loading}
+              error={searching ? "" : features.error}
               query={query}
               setQuery={setQuery}
               refresh={features.refresh}
@@ -248,17 +289,19 @@ export default function App() {
             <Sharing
               peers={list}
               snapshot={features.data}
-              refresh={features.refresh}
+              loading={features.loading}
+              error={features.error}
+              connectionError={peers.error}
+              refresh={refresh}
+              selectedPhone={selectedPhone}
+              onPairPhone={() => navigate("overview")}
             />
           )}
           {page === "calls" && <Calls />}
           {page === "settings" && <Settings />}
-          {features.error &&
-            page !== "overview" &&
-            page !== "calls" &&
-            page !== "settings" && <Message>{features.error}</Message>}
+
         </main>
       </SidebarInset>
-    </SidebarProvider>
+    </>
   );
 }

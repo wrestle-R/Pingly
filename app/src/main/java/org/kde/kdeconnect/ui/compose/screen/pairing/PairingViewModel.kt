@@ -9,7 +9,6 @@ package org.kde.kdeconnect.ui.compose.screen.pairing
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +18,6 @@ import kotlinx.coroutines.launch
 import org.kde.kdeconnect.BackgroundService
 import org.kde.kdeconnect.Device
 import org.kde.kdeconnect.ui.compose.extensions.device.toUiModel
-import org.kde.kdeconnect.ui.compose.model.device.DeviceUiModel
 
 class PairingViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -29,7 +27,6 @@ class PairingViewModel(application: Application) : AndroidViewModel(application)
             hasNotificationsPermission = false,
             hasLocalNetworkPermission = false,
             isTrustedNetwork = false,
-            hasDuplicateNames = false,
             connected = emptyList(),
             available = emptyList(),
             remembered = emptyList()
@@ -66,40 +63,15 @@ class PairingViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun updateDevices(devices: Collection<Device>) =
-        viewModelScope.launch(context = Dispatchers.Default) {
-            val deviceList = devices.toList()
-            this@PairingViewModel.allDevices = deviceList
-
-            val connected = mutableListOf<DeviceUiModel>()
-            val available = mutableListOf<DeviceUiModel>()
-            val remembered = mutableListOf<DeviceUiModel>()
-            val names = HashSet<String>()
-            var hasDuplicateNames = false
-
-            for (device in deviceList) {
-                if (device.isReachable || device.isPaired) {
-                    if (!names.add(device.name)) hasDuplicateNames = true
-                    val uiModel = device.toUiModel()
-                    when {
-                        device.isReachable && device.isPaired -> connected.add(uiModel)
-                        device.isReachable && !device.isPaired -> available.add(uiModel)
-                        !device.isReachable && device.isPaired -> remembered.add(uiModel)
-                    }
-                }
-            }
-
-            _pairingUiState.update { state ->
-                state.copy(
-                    hasDuplicateNames = hasDuplicateNames,
-                    connected = connected,
-                    available = available,
-                    remembered = remembered
-                )
-            }
-        }
+    fun updateDevices(devices: Collection<Device>) {
+        val deviceList = devices.toList()
+        allDevices = deviceList
+        val snapshot = deviceList.map { it.toUiModel() }
+        _pairingUiState.update { it.withDevices(snapshot) }
+    }
 
     fun onRefresh() {
+        if (_pairingUiState.value.isRefreshing) return
         _pairingUiState.update { uiState -> uiState.copy(isRefreshing = true) }
 
         BackgroundService.ForceRefreshConnections(context = getApplication())

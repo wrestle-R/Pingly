@@ -1,6 +1,6 @@
 <resources>
     <item name="workspace_content" type="id" />
-    <style name="PingoraSendDialog" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="PingoraSendDialog" parent="KdeConnectTheme.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>

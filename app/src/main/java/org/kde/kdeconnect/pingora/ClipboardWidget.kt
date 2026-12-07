@@ -49,12 +49,11 @@ class ClipboardWidget : AppWidgetProvider() {
         for (id in ids) {
             val label = synchronized(labels) { labels[id] }
             val views = widgetViews(context, manager, id) { size ->
-                val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
                 val compact = size.height < expandedHeight
                 val layout = if (compact) R.layout.pingora_clipboard_widget_compact else R.layout.pingora_clipboard_widget
                 val view = RemoteViews(context.packageName, layout)
                 if (!compact) {
-                    view.setTextViewText(R.id.pingora_widget_status, peer?.let {
+                    val statusText = peer?.let {
                         val bridge = it.getPlugin<BridgePlugin>()
                         val status = when {
                             !it.isReachable -> "Offline"
@@ -63,18 +62,40 @@ class ClipboardWidget : AppWidgetProvider() {
                             else -> it.connectionLabel
                         }
                         "${it.name} · $status"
-                    } ?: if (laptopsAvailable) "Choose your clipboard laptop" else "Pair a laptop in Pingly")
+                    } ?: if (laptopsAvailable) "Choose your clipboard laptop" else "Pair a laptop in Pingly"
+                    val statusWidth = size.width - 24 - if (peer?.usesPrivateVpn == true) 20 else 0
+                    val visibleStatus = if (context.widgetTextWidth(statusText, 12f) <= statusWidth) {
+                        statusText
+                    } else when {
+                        peer == null -> if (laptopsAvailable) "Choose a laptop" else "Pair a laptop"
+                        !peer.isReachable -> "Offline"
+                        peer.getPlugin<BridgePlugin>()?.isReady != true -> "Connecting…"
+                        peer.getPlugin<BridgePlugin>()?.canSend("clipboard") != true -> "Unavailable"
+                        else -> peer.name
+                    }
+                    view.setTextViewText(R.id.pingora_widget_status, visibleStatus)
+                    view.setContentDescription(R.id.pingora_widget_status, statusText)
                     view.setTextViewCompoundDrawables(R.id.pingora_widget_status, if (peer?.usesPrivateVpn == true) R.drawable.ic_widget_vpn else 0, 0, 0, 0)
                 }
-                if (compact) {
-                    val showTitle = size.width >= 200 * fontScale
-                    view.setViewVisibility(R.id.clipboard_widget_title, if (showTitle) View.VISIBLE else View.GONE)
-                    view.setViewVisibility(R.id.clipboard_widget_icon, if (showTitle) View.GONE else View.VISIBLE)
-                }
                 val action = if (peer == null && laptopsAvailable) "Choose laptop" else "Send clipboard"
-                val shortSend = compact && size.width < 125 * fontScale && action == "Send clipboard"
-                view.setTextViewText(R.id.pingora_widget_send, label ?: if (shortSend) "Send" else action)
-                view.setContentDescription(R.id.pingora_widget_send, label ?: action)
+                val fullLabel = label ?: action
+                var visibleLabel = fullLabel
+                if (compact) {
+                    context.setCompactWidgetPadding(view, size)
+                    val available = size.width - 28 // Root and button insets plus the gap.
+                    val titleWidth = context.widgetTextWidth("Clipboard", 14f, bold = true)
+                    if (label == null && context.widgetTextWidth(fullLabel, 13f, bold = true) > size.width - 20) {
+                        visibleLabel = if (action == "Send clipboard") "Send" else "Choose"
+                    }
+                    val needed = context.widgetTextWidth(visibleLabel, 13f, bold = true)
+                    val showTitle = needed + titleWidth <= available
+                    val showIcon = !showTitle && needed + 24 <= available
+                    view.setViewVisibility(R.id.clipboard_widget_title, if (showTitle) View.VISIBLE else View.GONE)
+                    view.setViewVisibility(R.id.clipboard_widget_icon, if (showIcon) View.VISIBLE else View.GONE)
+                    view.setViewVisibility(R.id.clipboard_widget_header, if (showTitle || showIcon) View.VISIBLE else View.GONE)
+                }
+                view.setTextViewText(R.id.pingora_widget_send, visibleLabel)
+                view.setContentDescription(R.id.pingora_widget_send, fullLabel)
                 view.setOnClickPendingIntent(R.id.widget_root, widgetOpenApp(context, id))
                 view.setOnClickPendingIntent(R.id.clipboard_widget_header, widgetOpenApp(context, id))
                 view.setOnClickPendingIntent(R.id.pingora_widget_send, widgetActivity(context, id, "clipboard-send"))

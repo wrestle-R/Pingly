@@ -1,7 +1,10 @@
+use dbus::arg::{prop_cast, AppendAll, PropMap, ReadAll};
+use dbus::blocking::{BlockingSender, SyncConnection};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const SERVICE: &str = "io.github.wrestle_r.pingora";
 const ROOT: &str = "/modules/kdeconnect";
@@ -87,59 +90,69 @@ impl Drop for NativeService {
     }
 }
 
-// Local bus only; no remote URL, shell, executable, interface or method accepted from the frontend.
-fn bus(arguments: &[&str]) -> Result<Value, String> {
-    let output = Command::new("/usr/bin/busctl")
-        .args(["--user", "--json=short", "--timeout=2"])
-        .args(arguments)
-        .output()
-        .map_err(|_| "Could not contact the local LAN service")?;
-    if !output.status.success() {
-        return Err(
-            "The LAN service is unavailable or the device state changed. Refresh and try again."
-                .into(),
-        );
+// Local bus only. Use fresh daemon state for each operation and never replay a
+// failed call: the daemon might already have sent or drained an envelope.
+static BUS: Mutex<Option<Arc<SyncConnection>>> = Mutex::new(None);
+const UNAVAILABLE: &str =
+    "The LAN service is unavailable or the device state changed. Refresh and try again.";
+
+fn connection() -> Result<Arc<SyncConnection>, String> {
+    let mut slot = BUS.lock().map_err(|_| UNAVAILABLE)?;
+    if let Some(bus) = slot.as_ref().filter(|bus| bus.channel().is_connected()) {
+        return Ok(Arc::clone(bus));
     }
-    if output.stdout.len() > 524288 {
-        return Err("The LAN service response exceeded its limit".into());
-    }
-    if output.stdout.is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&output.stdout)
+    let bus = Arc::new(SyncConnection::new_session().map_err(|_| UNAVAILABLE)?);
+    *slot = Some(Arc::clone(&bus));
+    Ok(bus)
+}
+
+fn call<R: ReadAll>(
+    path: &str,
+    interface: &str,
+    method: &str,
+    args: impl AppendAll,
+) -> Result<R, String> {
+    let mut message = dbus::Message::new_method_call(SERVICE, path, interface, method)
+        .map_err(|_| "Invalid LAN service request")?;
+    message.append_all(args);
+    let reply = connection()?
+        .send_with_reply_and_block(message, Duration::from_secs(2))
+        .map_err(|_| UNAVAILABLE)?;
+    reply.marshal(|bytes| {
+        if bytes.len() > 524_288 {
+            Err("The LAN service response exceeded its limit")
+        } else {
+            Ok(())
+        }
+    })?;
+    reply
+        .read_all()
         .map_err(|_| "The LAN service returned an invalid response".into())
 }
 
 fn ids(paired: bool) -> Result<Vec<String>, String> {
-    let value = bus(&[
-        "call",
-        SERVICE,
-        ROOT,
-        DAEMON,
-        "devices",
-        "bb",
-        "false",
-        if paired { "true" } else { "false" },
-    ])?;
-    let array = value["data"][0].as_array().ok_or("Invalid device list")?;
-    if array.len() > 32 {
-        return Err("Too many devices discovered. Narrow the network before pairing.".into());
-    }
-    array
-        .iter()
-        .map(|value| {
-            let id = value.as_str().ok_or("Invalid device identity")?;
-            if id.is_empty()
-                || id.len() > 128
-                || !id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-            {
-                return Err("Invalid device identity".into());
+    let (ids,): (Vec<String>,) = call(ROOT, DAEMON, "devices", (false, paired))?;
+    let mut seen = HashSet::new();
+    let mut ordered = Vec::new();
+    for id in &ids {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("Invalid device identity".into());
+        }
+        if seen.insert(id) {
+            if ordered.len() == 32 {
+                return Err(
+                    "Too many devices discovered. Narrow the network before pairing.".into(),
+                );
             }
-            Ok(id.to_owned())
-        })
-        .collect()
+            ordered.push(id.to_owned());
+        }
+    }
+    Ok(ordered)
 }
 pub fn paired_count() -> Option<usize> {
     ids(true).ok().map(|ids| ids.len())
@@ -157,37 +170,27 @@ pub struct Peer {
 }
 fn peer(id: String) -> Result<Peer, String> {
     let path = format!("{ROOT}/devices/{id}");
-    let value = bus(&[
-        "call",
-        SERVICE,
+    let (props,): (PropMap,) = call(
         &path,
         "org.freedesktop.DBus.Properties",
         "GetAll",
-        "s",
-        DEVICE,
-    ])?;
-    let props = value["data"][0]
-        .as_object()
-        .ok_or("Invalid device status")?;
+        (DEVICE,),
+    )?;
     let flag = |key: &str| {
-        props
-            .get(key)
-            .and_then(|v| v["data"].as_bool())
+        prop_cast::<bool>(&props, key)
+            .copied()
             .ok_or("Incomplete device status")
     };
     let requested = flag("isPairRequested")?;
     let requested_by_peer = flag("isPairRequestedByPeer")?;
-    let name = props
-        .get("name")
-        .and_then(|v| v["data"].as_str())
+    let name = prop_cast::<String>(&props, "name")
         .ok_or("Missing device name")?
         .chars()
         .take(100)
         .collect();
     let verification = if requested || requested_by_peer {
-        props
-            .get("verificationKey")
-            .and_then(|v| v["data"].as_str())
+        prop_cast::<String>(&props, "verificationKey")
+            .map(String::as_str)
             .unwrap_or("")
             .chars()
             .take(200)
@@ -248,14 +251,7 @@ pub fn pairing(
         PairAction::Unpair if state.paired => "unpair",
         _ => return Err("The pairing state changed. Refresh before continuing.".into()),
     };
-    bus(&[
-        "call",
-        SERVICE,
-        &format!("{ROOT}/devices/{id}"),
-        DEVICE,
-        method,
-    ])?;
-    Ok(())
+    call(&format!("{ROOT}/devices/{id}"), DEVICE, method, ())
 }
 
 pub fn send(id: &str, envelope: &str) -> Result<(), String> {
@@ -266,16 +262,13 @@ pub fn send(id: &str, envelope: &str) -> Result<(), String> {
         .into_iter()
         .find(|known| known == id)
         .ok_or("Device is not paired")?;
-    let value = bus(&[
-        "call",
-        SERVICE,
+    let (sent,): (bool,) = call(
         &format!("{ROOT}/devices/{known}"),
         DEVICE,
         "sendEnvelope",
-        "s",
-        envelope,
-    ])?;
-    if value["data"][0].as_bool() != Some(true) {
+        (envelope,),
+    )?;
+    if !sent {
         return Err("Paired device is offline or incompatible".into());
     }
     Ok(())
@@ -285,26 +278,127 @@ pub fn take(id: &str) -> Result<Vec<String>, String> {
         .into_iter()
         .find(|known| known == id)
         .ok_or("Device is not paired")?;
-    let value = bus(&[
-        "call",
-        SERVICE,
+    let (items,): (Vec<String>,) = call(
         &format!("{ROOT}/devices/{known}"),
         DEVICE,
         "takeEnvelopes",
-    ])?;
-    let items = value["data"][0]
-        .as_array()
-        .ok_or("Invalid transport response")?;
+        (),
+    )?;
     if items.len() > 8 {
         return Err("Transport batch exceeded its limit".into());
     }
-    items
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .filter(|s| s.len() <= 32768)
-                .map(str::to_owned)
-                .ok_or_else(|| "Invalid transport message".into())
-        })
-        .collect()
+    if items.iter().any(|item| item.len() > 32768) {
+        return Err("Invalid transport message".into());
+    }
+    Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dbus::arg::Variant;
+    use dbus::channel::{Channel, MatchingReceiver, Sender};
+    use dbus::message::MatchRule;
+    use std::io::{BufRead, BufReader};
+
+    #[test]
+    fn service_calls_keep_pairing_and_transport_bounds() {
+        // Run the public adapter on an isolated session bus without changing this
+        // test process's environment or contacting the user's native daemon.
+        const FIXTURE_CLIENT: &str = "PINGLY_TEST_LAN_BUS_CLIENT";
+        if std::env::var_os(FIXTURE_CLIENT).is_some() {
+            let peer = peers().unwrap().pop().unwrap();
+            assert_eq!(peer.id, "phone");
+            assert!(peer.reachable && peer.paired);
+            assert_eq!(peer.name, "Test phone");
+            assert!(send("stranger", "{}").is_err());
+            assert!(send("phone", &"x".repeat(32769)).is_err());
+            send("phone", "{\"text\":\"Grüße\"}").unwrap();
+            assert_eq!(take("phone").unwrap(), ["one", "two"]);
+            assert!(take("phone").is_err());
+            return;
+        }
+
+        let mut daemon = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut address = String::new();
+        BufReader::new(daemon.stdout.take().unwrap())
+            .read_line(&mut address)
+            .unwrap();
+        let mut channel = Channel::open_private(address.trim()).unwrap();
+        channel.register().unwrap();
+        let server = dbus::blocking::Connection::from(channel);
+        server.request_name(SERVICE, false, true, false).unwrap();
+        let mut sender = None;
+        let mut batches = [vec!["one", "two"], vec!["too many"; 9]].into_iter();
+        server.start_receive(
+            MatchRule::new_method_call(),
+            Box::new(move |message, connection| {
+                let caller = message.sender().unwrap().to_string();
+                assert_eq!(sender.get_or_insert(caller.clone()), &caller);
+                let method = message.member().unwrap();
+                let reply = message.method_return();
+                let reply = match method.as_ref() {
+                    "devices" => {
+                        let (only_reachable, _only_paired): (bool, bool) =
+                            message.read_all().unwrap();
+                        assert!(!only_reachable);
+                        reply.append1(vec!["phone"])
+                    }
+                    "GetAll" => {
+                        assert_eq!(message.read1::<&str>().unwrap(), DEVICE);
+                        let mut props = PropMap::new();
+                        props.insert("name".into(), Variant(Box::new("Test phone".to_owned())));
+                        for (key, value) in [
+                            ("isReachable", true),
+                            ("isPaired", true),
+                            ("isPairRequested", false),
+                            ("isPairRequestedByPeer", false),
+                        ] {
+                            props.insert(key.into(), Variant(Box::new(value)));
+                        }
+                        reply.append1(props)
+                    }
+                    "sendEnvelope" => {
+                        assert_eq!(
+                            &*message.path().unwrap(),
+                            "/modules/kdeconnect/devices/phone"
+                        );
+                        assert_eq!(message.read1::<&str>().unwrap(), "{\"text\":\"Grüße\"}");
+                        reply.append1(true)
+                    }
+                    "takeEnvelopes" => reply.append1(batches.next().unwrap()),
+                    _ => panic!("Unexpected method"),
+                };
+                connection.send(reply).unwrap();
+                true
+            }),
+        );
+        let mut client = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "service::tests::service_calls_keep_pairing_and_transport_bounds",
+            ])
+            .env(FIXTURE_CLIENT, "1")
+            .env("DBUS_SESSION_BUS_ADDRESS", address.trim())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = client.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = client.kill();
+                break client.wait().unwrap();
+            }
+            server.process(Duration::from_millis(20)).unwrap();
+        };
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+        assert!(status.success());
+    }
 }

@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.wrestle_r.pingora"
         minSdk = 23
         targetSdk = 37
-        versionCode = 1017
-        versionName = "0.1.17"
+        versionCode = 1018
+        versionName = "0.1.18"
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     buildFeatures {
@@ -297,7 +297,6 @@ dependencies {
     implementation(libs.android.smsmms)
     implementation(libs.logger)
 
-    implementation(libs.univocity.parsers)
 
     // Kotlin
     implementation(libs.kotlinx.coroutines.core)

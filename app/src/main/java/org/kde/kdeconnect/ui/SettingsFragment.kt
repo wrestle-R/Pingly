@@ -188,7 +188,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         isPersistent = false
         isSelectable = false
         setTitle(R.string.settings_more_settings_title)
-        setSummary(R.string.settings_more_settings_text)
+        setSummary(R.string.pingly_settings_sharing_summary)
     }
 
     companion object {

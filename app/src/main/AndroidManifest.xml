@@ -29,13 +29,13 @@ Pingly modification: build-path probe with no plugin components or broad permiss
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <receiver android:name="org.kde.kdeconnect.pingora.MirrorDismissReceiver" android:exported="false" />
-        <receiver android:name="org.kde.kdeconnect.pingora.ResumeWidget" android:exported="false" android:label="InstaBox Resume">
-            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/pingora_resume_widget" />
-        </receiver>
         <receiver android:name="org.kde.kdeconnect.pingora.ClipboardWidget" android:exported="false" android:label="Pingly clipboard">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/pingora_clipboard_widget" />
+        </receiver>
+        <receiver android:name="org.kde.kdeconnect.pingora.FileSendWidget" android:exported="false" android:label="@string/pingora_file_send_widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/pingora_file_send_widget" />
         </receiver>
         <service android:name="org.kde.kdeconnect.pingora.PingoraNotificationListener" android:label="Pingly notification sharing" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
@@ -46,6 +46,7 @@ Pingly modification: build-path probe with no plugin components or broad permiss
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/pingora_laptop_widget" />
         </receiver>
         <activity android:name="org.kde.kdeconnect.pingora.ClipboardSendActivity" android:taskAffinity="${applicationId}.clipboard" android:exported="false" android:noHistory="true" android:excludeFromRecents="true" android:theme="@style/PingoraSendDialog" />
+        <activity android:name="org.kde.kdeconnect.pingora.FileSendActivity" android:taskAffinity="${applicationId}.sendfile" android:exported="false" android:excludeFromRecents="true" android:theme="@style/PingoraSendDialog" />
         <activity android:name="org.kde.kdeconnect.pingora.ShareActivity" android:exported="true" android:label="Send with Pingly">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="*/*" />

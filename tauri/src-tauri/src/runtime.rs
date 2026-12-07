@@ -1,7 +1,7 @@
 use crate::{
     clipboard_image::{receipt, ClipboardImage, MAX_IMAGE},
     model::{Envelope, Feature, Notice, Policy, Session, Store},
-    service,
+    service, system,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -35,6 +35,7 @@ fn random() -> Result<String, String> {
 struct Live {
     sessions: BTreeMap<String, Session>,
     remote_policies: BTreeMap<String, Policy>,
+    tailscale_address: Option<std::net::Ipv4Addr>,
     battery: BTreeMap<String, Value>,
     clipboard: Option<String>,
     clipboard_images: BTreeMap<String, ClipboardImage>,
@@ -46,7 +47,6 @@ pub struct Runtime {
     store: Mutex<Store>,
     live: Mutex<Live>,
     path: PathBuf,
-    resume_relay: Option<crate::instabox_resume::ResumeRelay>,
     update: Mutex<Option<crate::updates::Candidate>>,
     sequence: std::sync::atomic::AtomicU64,
     pub stop: AtomicBool,
@@ -91,9 +91,6 @@ impl Runtime {
             store: Mutex::new(store),
             live: Mutex::new(Live::default()),
             path: file,
-            resume_relay: crate::instabox_resume::ResumeRelay::load(
-                &path.join("instabox-resume.json"),
-            ),
             update: Mutex::new(None),
             sequence: std::sync::atomic::AtomicU64::new(1),
             stop: AtomicBool::new(false),
@@ -390,7 +387,11 @@ impl Runtime {
             .ok()
             .and_then(|s| s.policies.get(id).cloned())
             .unwrap_or_default();
-        let resume = self.can_resume_from(id);
+        let tailscale_address = self
+            .live
+            .lock()
+            .ok()
+            .and_then(|live| live.tailscale_address);
         self.send(
             id,
             "policy",
@@ -398,24 +399,25 @@ impl Runtime {
                 "enabled": policy.enabled,
                 "paused": policy.paused,
                 "clipboard_receipts": true,
+                "desktop_screenshots": crate::system::supports_clipboard_images(),
                 "clipboard_image_limit": MAX_IMAGE,
-                "instabox_resume": resume,
-                "instabox_status": resume && self.resume_relay.as_ref().is_some_and(|relay| relay.status_available()),
+                "tailscale_address": tailscale_address,
             }),
         )
         .ok();
     }
-    pub fn snapshot(&self, query: &str) -> Result<Snapshot, String> {
-        if query.len() > 1024 {
+    pub fn snapshot(&self, query: Option<&str>) -> Result<Snapshot, String> {
+        if query.is_some_and(|value| value.len() > 1024) {
             return Err("Search is too long".into());
         }
         let mut s = self.store.lock().map_err(|_| "Storage busy")?;
         let open = unlocked();
-        let history = s
-            .search(query, now())
-            .into_iter()
-            .filter(|n| open || s.policies.get(&n.peer).is_some_and(|p| p.show_locked))
-            .collect();
+        let history = query.map_or_else(Vec::new, |query| {
+            s.search(query, now())
+                .into_iter()
+                .filter(|n| open || s.policies.get(&n.peer).is_some_and(|p| p.show_locked))
+                .collect()
+        });
         let hidden = !open;
         let live = self.live.lock().map_err(|_| "Session busy")?;
         Ok(Snapshot {
@@ -425,12 +427,15 @@ impl Runtime {
             battery: live.battery.clone(),
             clipboard_available: !hidden && live.clipboard.is_some(),
             private_hidden: hidden,
-            transfers: self
-                .transfers
-                .lock()
-                .map_err(|_| "Transfer state busy")?
-                .snapshot(),
-            folders: if hidden {
+            transfers: if hidden || query.is_some() {
+                vec![]
+            } else {
+                self.transfers
+                    .lock()
+                    .map_err(|_| "Transfer state busy")?
+                    .snapshot()
+            },
+            folders: if hidden || query.is_some() {
                 BTreeMap::new()
             } else {
                 self.folders
@@ -438,7 +443,7 @@ impl Runtime {
                     .map_err(|_| "Folder state busy")?
                     .clone()
             },
-            links: if hidden {
+            links: if hidden || query.is_some() {
                 vec![]
             } else {
                 self.links.lock().map_err(|_| "Link state busy")?.clone()
@@ -450,18 +455,6 @@ impl Runtime {
         s.clear();
         self.save(&s)
     }
-    fn can_resume_from(&self, id: &str) -> bool {
-        self.resume_relay
-            .as_ref()
-            .is_some_and(|relay| relay.permits(id))
-            && self
-                .store
-                .lock()
-                .ok()
-                .and_then(|store| store.policies.get(id).map(|policy| !policy.paused))
-                .unwrap_or(false)
-    }
-
     fn allowed(&self, id: &str, feature: Feature) -> bool {
         self.store
             .lock()
@@ -477,6 +470,20 @@ impl Runtime {
                 .ok()
                 .and_then(|l| l.remote_policies.get(id).map(|p| p.allows(feature)))
                 .unwrap_or(false)
+    }
+    fn check_device_action(&self, id: &str, feature: Feature) -> Result<(), String> {
+        if !self.permitted(id, feature) {
+            return Err("Enable this feature and resume sharing first".into());
+        }
+        if !unlocked() {
+            return Err("Unlock the desktop before using device actions".into());
+        }
+        Ok(())
+    }
+    pub fn send_clipboard(&self, id: &str) -> Result<(), String> {
+        self.check_device_action(id, Feature::Clipboard)?;
+        let text = system::clipboard_read_text()?;
+        self.action(id, "clipboard", json!({ "text": text }))
     }
     pub fn send(&self, id: &str, kind: &str, data: Value) -> Result<(), String> {
         let token = self
@@ -544,12 +551,7 @@ impl Runtime {
             self.save(&s)?;
             return Ok(());
         }
-        if !self.permitted(id, feature) {
-            return Err("Enable this feature and resume sharing first".into());
-        }
-        if !unlocked() {
-            return Err("Unlock the desktop before using device actions".into());
-        }
+        self.check_device_action(id, feature)?;
         if kind == "notification_action" {
             let source = data["source"].as_str().ok_or("Missing source")?;
             let version = data["version"].as_str().ok_or("Missing version")?;
@@ -568,7 +570,11 @@ impl Runtime {
                 _ => return Err("Source action is unavailable".into()),
             }
         }
-        if kind == "clipboard" && !data["text"].as_str().is_some_and(|s| s.len() <= 16384) {
+        if kind == "clipboard"
+            && !data["text"]
+                .as_str()
+                .is_some_and(|s| s.len() <= system::MAX_CLIPBOARD_TEXT_BYTES)
+        {
             return Err("Clipboard exceeds its limit".into());
         }
         if kind == "file_accept" {
@@ -650,6 +656,9 @@ impl Runtime {
         if !self.permitted(id, Feature::Clipboard) {
             return fail();
         }
+        if kind == "clipboard_image" && !crate::system::supports_clipboard_images() {
+            return Some(json!({"receipt":receipt,"result":"failed","reason":"headless"}));
+        }
         let mut live = self.live.lock().ok()?;
         if kind == "clipboard_image" {
             if !unlocked() {
@@ -705,7 +714,7 @@ impl Runtime {
         }
     }
 
-    fn receive(self: &Arc<Self>, id: &str, packet: Envelope) {
+    fn receive(&self, id: &str, packet: Envelope) {
         if packet.kind == "hello" {
             let Some(remote) = packet.data["token"].as_str().filter(|s| s.len() == 48) else {
                 return;
@@ -761,36 +770,6 @@ impl Runtime {
             return;
         }
         match packet.kind.as_str() {
-            "instabox_resume" | "instabox_status" if self.can_resume_from(id) => {
-                let wake = packet.kind == "instabox_resume";
-                let remote_allowed = self
-                    .live
-                    .lock()
-                    .ok()
-                    .and_then(|live| live.remote_policies.get(id).map(|policy| !policy.paused))
-                    .unwrap_or(false);
-                if let (true, Some(request)) = (remote_allowed, receipt(&packet.data)) {
-                    let runtime = Arc::clone(self);
-                    let id = id.to_owned();
-                    let request = request.to_owned();
-                    std::thread::spawn(move || {
-                        let state = runtime.resume_relay.as_ref().map_or("denied", |relay| {
-                            if wake {
-                                relay.request(&id)
-                            } else {
-                                relay.status(&id)
-                            }
-                        });
-                        runtime
-                            .send(
-                                &id,
-                                "instabox_resume_result",
-                                json!({"receipt":request,"state":state}),
-                            )
-                            .ok();
-                    });
-                }
-            }
             "notification_action" if self.permitted(id, Feature::Notifications) => {
                 let result = self.desktop_dismiss(&packet.data);
                 self.send(
@@ -1072,7 +1051,7 @@ impl Runtime {
             _ => {}
         }
     }
-    fn receive_pending(self: &Arc<Self>, id: &str) {
+    fn receive_pending(&self, id: &str) {
         if let Ok(batch) = service::take(id) {
             for raw in batch {
                 if let Ok(packet) = serde_json::from_str(&raw) {
@@ -1110,8 +1089,14 @@ impl Runtime {
     pub fn run(self: Arc<Self>) {
         let mut maintenance = 0u64;
         while !self.stop.load(Ordering::Relaxed) {
+            let mut route_changed = false;
             if now().saturating_sub(maintenance) > 30_000 {
                 maintenance = now();
+                let address = system::tailscale_address();
+                if let Ok(mut live) = self.live.lock() {
+                    route_changed = live.tailscale_address != address;
+                    live.tailscale_address = address;
+                }
                 if let Ok(mut s) = self.store.lock() {
                     let count = s.history.len();
                     s.prune(now());
@@ -1171,6 +1156,9 @@ impl Runtime {
                     self.forget(&id);
                 }
                 for id in reachable {
+                    if route_changed {
+                        self.send_policy(&id);
+                    }
                     if now().saturating_sub(maintenance) < 1000
                         && self.permitted(&id, Feature::Battery)
                     {
@@ -1333,4 +1321,88 @@ pub fn validate_url(value: &str) -> Result<(), String> {
         return Err("Only HTTP and HTTPS links are supported".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported() {
+        const HEADLESS_CHILD: &str = "PINGLY_TEST_HEADLESS_CLIPBOARD";
+        const WAYLAND_CHILD: &str = "PINGLY_TEST_WAYLAND_CLIPBOARD";
+        let receipt = "c15a1915-e6da-4cdf-826c-e7d964f9d706";
+
+        if std::env::var_os(HEADLESS_CHILD).is_some() {
+            assert!(!crate::system::supports_clipboard_images());
+            let dir = std::env::temp_dir().join(format!("pingly-rt-headless-{}", std::process::id()));
+            let runtime = Runtime::open(dir.clone(), dir.join("dl")).unwrap();
+            runtime
+                .store
+                .lock()
+                .unwrap()
+                .policies
+                .insert("peer".into(), Policy::default());
+            runtime
+                .live
+                .lock()
+                .unwrap()
+                .remote_policies
+                .insert("peer".into(), Policy::default());
+            let response = runtime.receive_clipboard_image(
+                "peer",
+                "clipboard_image",
+                &json!({"receipt": receipt, "mime": "image/png", "size": 16}),
+            );
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!(
+                response,
+                Some(json!({"receipt": receipt, "result": "failed", "reason": "headless"}))
+            );
+            return;
+        }
+
+        if std::env::var_os(WAYLAND_CHILD).is_some() {
+            assert!(crate::system::supports_clipboard_images());
+            return;
+        }
+
+        let headless_dir =
+            std::env::temp_dir().join(format!("pingly-rt-empty-run-{}", std::process::id()));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::tests::headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported",
+            ])
+            .env(HEADLESS_CHILD, "1")
+            .env("XDG_RUNTIME_DIR", &headless_dir)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        if PathBuf::from("/usr/bin/wl-copy").is_file() {
+            let runtime_dir =
+                std::env::temp_dir().join(format!("pingly-rt-wayland-{}", std::process::id()));
+            fs::create_dir_all(&runtime_dir).unwrap();
+            let socket_path = runtime_dir.join("wayland-pingly-test");
+            let listener = UnixListener::bind(&socket_path).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::tests::headless_clipboard_image_is_rejected_while_live_wayland_socket_is_supported",
+                ])
+                .env(WAYLAND_CHILD, "1")
+                .env("XDG_RUNTIME_DIR", &runtime_dir)
+                .env("WAYLAND_DISPLAY", "wayland-pingly-test")
+                .env_remove("DISPLAY")
+                .status()
+                .unwrap();
+            drop(listener);
+            let _ = fs::remove_dir_all(&runtime_dir);
+            assert!(status.success());
+        }
+    }
 }

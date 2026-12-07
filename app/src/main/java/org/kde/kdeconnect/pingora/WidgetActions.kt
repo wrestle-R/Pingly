@@ -5,8 +5,8 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.util.SizeF
 import android.util.TypedValue
@@ -20,11 +20,27 @@ import kotlin.math.roundToInt
 
 internal data class WidgetSize(val width: Int, val height: Int)
 
+internal fun Context.widgetTextWidth(text: String, sp: Float, bold: Boolean = false): Int {
+    val metrics = resources.displayMetrics
+    val paint = Paint().apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics)
+        typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+    return ceil(paint.measureText(text) / metrics.density).toInt()
+}
+
 internal fun Context.widgetLineHeight(sp: Float): Int {
     val metrics = resources.displayMetrics
     val paint = Paint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics) }
     val font = paint.fontMetrics
     return ceil((font.descent - font.ascent) / metrics.density).toInt()
+}
+
+internal fun Context.setCompactWidgetPadding(view: RemoteViews, size: WidgetSize) {
+    val density = resources.displayMetrics.density
+    val horizontal = (6 * density).roundToInt()
+    val vertical = ((size.height - 48).coerceIn(0, 12) * density / 2).roundToInt()
+    view.setViewPadding(R.id.widget_root, horizontal, vertical, horizontal, vertical)
 }
 
 internal fun widgetViews(
@@ -40,15 +56,22 @@ internal fun widgetViews(
     val options = manager.getAppWidgetOptions(id)
     if (Build.VERSION.SDK_INT >= 31) {
         val sizes = BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
-        if (!sizes.isNullOrEmpty() && sizes.size <= 16) {
-            return RemoteViews(sizes.associateWith { renderWithOpacity(WidgetSize(it.width.toInt(), it.height.toInt())) })
+        val valid = sizes.orEmpty().filter { it.width.isFinite() && it.height.isFinite() && it.width >= 1 && it.height >= 1 }.distinct()
+        if (valid.isNotEmpty() && valid.size <= 16) {
+            return RemoteViews(valid.associateWith { renderWithOpacity(WidgetSize(it.width.toInt(), it.height.toInt())) })
         }
     }
-    val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    return renderWithOpacity(WidgetSize(
-        options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 190),
-        options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 142)
-    ))
+    val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
+    val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 }
+    val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 }
+    val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 }
+    val portrait = WidgetSize(minWidth ?: maxWidth ?: 132, maxHeight ?: minHeight ?: 60)
+    val landscape = WidgetSize(maxWidth ?: portrait.width, minHeight ?: portrait.height)
+    return if (portrait == landscape) {
+        renderWithOpacity(portrait)
+    } else {
+        RemoteViews(renderWithOpacity(landscape), renderWithOpacity(portrait))
+    }
 }
 
 internal val Device.connectionLabel: String
@@ -58,11 +81,6 @@ internal val Device.connectionLabel: String
         usesPrivateVpn -> "Connected via VPN"
         else -> "Connected"
     }
-
-internal fun List<Device>.withoutOfflineDuplicates(): List<Device> {
-    val reachableNames = filter { it.isReachable }.mapTo(HashSet()) { it.name }
-    return filter { it.isReachable || it.name !in reachableNames }
-}
 
 internal fun widgetPreferences(context: Context) =
     context.getSharedPreferences("pingora_widgets", Context.MODE_PRIVATE)

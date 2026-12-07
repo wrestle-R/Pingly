@@ -27,3 +27,7 @@
 # The android-smsmms library uses class casting and reflection internally.
 # R8 optimization breaks PduPersister, causing SMSPlugin.onCreate() to crash.
 -keep class com.google.android.mms.** {*;}
+
+# android-smsmms ships android.net compatibility classes. Keep R8 from merging
+# app creators into stubs that Android resolves to its own framework classes.
+-keep,allowshrinking class android.net.** {*;}

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tauri::{Manager, State};
 mod calls;
 mod clipboard_image;
-mod instabox_resume;
 mod model;
 mod native;
 mod observe;
@@ -127,8 +126,8 @@ fn read_health() -> Health {
 }
 
 #[tauri::command]
-async fn health() -> Result<Health, String> {
-    tauri::async_runtime::spawn_blocking(read_health)
+async fn lan_running() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| service::paired_count().is_some())
         .await
         .map_err(|_| "Could not read connection health".into())
 }
@@ -173,10 +172,10 @@ fn owns_lan(state: State<'_, Arc<service::NativeService>>) -> bool {
 #[tauri::command]
 async fn feature_snapshot(
     state: State<'_, Arc<runtime::Runtime>>,
-    query: String,
+    query: Option<String>,
 ) -> Result<runtime::Snapshot, String> {
     let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || state.snapshot(&query))
+    tauri::async_runtime::spawn_blocking(move || state.snapshot(query.as_deref()))
         .await
         .map_err(|_| "Could not read inbox")?
 }
@@ -213,6 +212,17 @@ async fn received_clipboard(state: State<'_, Arc<runtime::Runtime>>) -> Result<S
     tauri::async_runtime::spawn_blocking(move || state.clipboard())
         .await
         .map_err(|_| "Could not read clipboard")?
+}
+
+#[tauri::command]
+async fn send_clipboard(
+    state: State<'_, Arc<runtime::Runtime>>,
+    device_id: String,
+) -> Result<(), String> {
+    let state = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || state.send_clipboard(&device_id))
+        .await
+        .map_err(|_| "Could not send the clipboard")?
 }
 
 #[tauri::command]
@@ -432,7 +442,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            health,
+            lan_running,
             quit_app,
             device_list,
             pairing,
@@ -444,6 +454,7 @@ fn main() {
             feature_action,
             clear_history,
             received_clipboard,
+            send_clipboard,
             offer_file,
             open_received_link,
             diagnostics,

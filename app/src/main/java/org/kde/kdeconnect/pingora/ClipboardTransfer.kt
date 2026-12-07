@@ -30,11 +30,17 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
         id = UUID.randomUUID().toString()
         val request = id
         val limit = bridge.clipboardImageLimit
+        val imageSupport = bridge.clipboardImageSupport
         awaitReceipt()
         Thread({
             val result = runCatching {
-                readPayload(context.contentResolver, clip, limit,
-                    if (includeScreenshots) ScreenshotClipboard.folder(context) else null)
+                readPayload(
+                    context.contentResolver, clip, limit,
+                    screenshotFolder = if (includeScreenshots && imageSupport == ClipboardImageSupport.DESKTOP) {
+                        ScreenshotClipboard.folder(context)
+                    } else null,
+                    imageSupport = imageSupport,
+                )
             }
             handler.post {
                 if (id != request) return@post
@@ -46,6 +52,7 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
                     }
                 }.onFailure {
                     finish(when (it) {
+                        is ClipboardImageBlocked -> it.status
                         is ImageTooLarge -> "Image exceeds ${limit / (1024 * 1024)} MiB"
                         is UnsupportedImage -> "Image format unsupported"
                         is ScreenshotFolderUnavailable -> "Choose Screenshots folder again in Settings"
@@ -68,8 +75,9 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
     }
 
     private fun sendImage(payload: ClipboardPayload.Image) {
-        if (!bridge.supportsClipboardReceipts) {
-            finish("Update laptop app")
+        val blocked = bridge.clipboardImageSupport.blockedStatus
+        if (blocked != null) {
+            finish(blocked)
             return
         }
         image = payload.bytes
@@ -90,6 +98,10 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
                     finish("Send failed")
                     return@post
                 }
+                bridge.clipboardImageSupport.blockedStatus?.let {
+                    finish(it)
+                    return@post
+                }
                 repeat(8) { index ->
                     val start = offset
                     offset = minOf(start + CHUNK, bytes.size)
@@ -108,6 +120,7 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
                 awaitReceipt()
             }
             else -> finish(when (data.optString("reason")) {
+                "headless" -> "Images need a desktop session"
                 "locked" -> "Unlock laptop to paste"
                 "clipboard_unavailable" -> "Laptop clipboard unavailable"
                 else -> "Laptop couldn’t copy"
@@ -141,20 +154,27 @@ internal class ClipboardTransfer(private val context: Context, private val bridg
         internal fun readPayload(
             resolver: ContentResolver, clipboard: ClipData?, limit: Int,
             screenshotFolder: Uri? = null, now: Long = System.currentTimeMillis(),
+            imageSupport: ClipboardImageSupport = ClipboardImageSupport.DESKTOP,
         ): ClipboardPayload {
-            val clip = screenshotFolder?.let { ScreenshotClipboard.latest(resolver, it, clipboard, now) }
+            val clip = screenshotFolder?.takeIf { imageSupport == ClipboardImageSupport.DESKTOP }
+                ?.let { ScreenshotClipboard.latest(resolver, it, clipboard, now) }
                 ?: clipboard ?: return ClipboardPayload.Text("")
             val text = (0 until clip.itemCount).asSequence()
                 .mapNotNull { clip.getItemAt(it).text?.toString() }
                 .firstOrNull { it.isNotEmpty() }.orEmpty()
             val declaresImage = clip.description.hasMimeType("image/*")
+            if (declaresImage) imageSupport.requireDesktop()
             var failure: Exception? = null
             for (index in 0 until clip.itemCount) {
                 val uri = clip.getItemAt(index).uri?.takeIf { it.scheme == "content" } ?: continue
                 try {
                     val (mime, bytes) = readImage(resolver, uri, limit)
+                    imageSupport.requireDesktop()
                     return ClipboardPayload.Image(mime, bytes)
+                } catch (error: ClipboardImageBlocked) {
+                    throw error
                 } catch (error: ImageTooLarge) {
+                    imageSupport.requireDesktop()
                     throw error
                 } catch (error: Exception) {
                     failure = error
@@ -221,3 +241,24 @@ internal sealed interface ClipboardPayload {
 
 private class ImageTooLarge : IllegalArgumentException()
 private class UnsupportedImage : IllegalArgumentException()
+
+// Android clipboard providers can expose screenshots as ordinary images or generic content URIs.
+internal enum class ClipboardImageSupport(val blockedStatus: String?) {
+    DESKTOP(null),
+    HEADLESS("Images need a desktop session"),
+    UPDATE_REQUIRED("Update laptop app for images");
+
+    fun requireDesktop() {
+        blockedStatus?.let { throw ClipboardImageBlocked(it) }
+    }
+
+    companion object {
+        fun fromPolicy(policy: JSONObject): ClipboardImageSupport = when (policy.opt("desktop_screenshots")) {
+            false -> HEADLESS
+            true -> if (policy.optBoolean("clipboard_receipts")) DESKTOP else UPDATE_REQUIRED
+            else -> UPDATE_REQUIRED
+        }
+    }
+}
+
+internal class ClipboardImageBlocked(val status: String) : IllegalStateException(status)

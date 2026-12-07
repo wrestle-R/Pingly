@@ -1,8 +1,12 @@
 <resources>
-    <color name="pingora_primary">#80E1C1</color>
-    <color name="pingora_on_primary">#092D26</color>
-    <color name="pingora_surface">#11171C</color>
-    <color name="pingora_background">#080B0E</color>
-    <color name="pingora_widget_text">#EDF4F1</color>
-    <color name="pingora_widget_control">#21332E</color>
+    <color name="pingora_primary">#C4CFDB</color>
+    <color name="pingora_on_primary">#202A35</color>
+    <color name="pingora_surface">#20262E</color>
+    <color name="pingora_background">#15191E</color>
+    <color name="pingora_widget_text">#EDF0F4</color>
+    <color name="pingora_widget_control">#2B343E</color>
+    <color name="pingora_muted">#AAB5C1</color>
+    <color name="pingora_raised">#35404C</color>
+    <color name="pingora_outline">#97A5B4</color>
+    <color name="pingora_border">#495666</color>
 </resources>

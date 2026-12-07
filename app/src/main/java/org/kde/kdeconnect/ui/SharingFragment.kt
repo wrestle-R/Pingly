@@ -2,9 +2,11 @@
 package org.kde.kdeconnect.ui
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.Telephony
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -15,43 +17,43 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.edit
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import com.google.android.material.R as MaterialR
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import org.json.JSONObject
+import org.kde.kdeconnect.Device
 import org.kde.kdeconnect.KdeConnect
 import org.kde.kdeconnect.pingora.BridgePlugin
+import org.kde.kdeconnect.pingora.WidgetPreviews
 import org.kde.kdeconnect.pingora.SharingPolicy
 import org.kde.kdeconnect.pingora.connectionLabel
 import org.kde.kdeconnect.pingora.sendClipboardFrom
-import org.kde.kdeconnect.pingora.withoutOfflineDuplicates
+import org.kde.kdeconnect_tp.R
 
 class SharingFragment : Fragment() {
     private var selectedPeer: String? = null
     private var page = 0
-    private var advanced = false
     private var showActivity = false
     private val back = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() {page=0;advanced=false;showActivity=false;render()}
+        override fun handleOnBackPressed() = openHomePage(0)
     }
     private val linkDrafts = mutableMapOf<String, String>()
     private var snackbar: com.google.android.material.snackbar.Snackbar? = null
     private var lastLiveState = ""
     private var connectionLabel: TextView? = null
     private var batteryLabel: TextView? = null
-    private var slumberLabel: TextView? = null
     private var telemetryLabel: TextView? = null
     private var syncLabel: TextView? = null
-    private var profileLabel: TextView? = null
+    private val profileButtons = mutableMapOf<String, Button>()
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val refreshStatus = object : Runnable {
         override fun run() {
             val bridge = selectedPeer?.let { KdeConnect.getInstance().devices[it]?.getPlugin<BridgePlugin>() }
             val peer=selectedPeer?.let {KdeConnect.getInstance().devices[it]}
-            connectionLabel?.text=when {
-                peer==null -> "No laptop paired"
-                peer?.isReachable!=true -> "Offline · Showing saved readings"
-                SharingPolicy.preferences(requireContext()).getBoolean("${peer.deviceId}.paused",false) -> "Sharing paused · Resume in Settings."
-                bridge?.isReady != true -> "Connecting to laptop…"
-                else -> peer.connectionLabel
-            }
+            connectionLabel?.text = connectionStatus(peer, bridge)
             val liveState=liveState()
             if(page!=3 && lastLiveState!=liveState) render()
             selectedPeer?.let {id ->
@@ -60,9 +62,9 @@ class SharingFragment : Fragment() {
                 batteryLabel?.text=if(level in 0..100) "$level%" else "—"
                 telemetryLabel?.text=org.kde.kdeconnect.pingora.LaptopWidget.metrics(saved.data).replace(" · ","\n")
                 syncLabel?.text=saved.age()+if(peer?.isReachable==true && bridge?.isReady==true && bridge.laptopStatusAt>0 && android.os.SystemClock.elapsedRealtime()-bridge.laptopStatusAt in 0..90_000) " · Live reading" else " · Saved reading"
-                profileLabel?.text=org.kde.kdeconnect.pingora.LaptopWidget.profileLabel(saved.data.optString("power_profile"))
+                val profile = saved.data.optString("power_profile")
+                profileButtons.forEach { (value, button) -> button.isSelected = value == profile }
             }
-            slumberLabel?.text = bridge?.slumberStatus ?: "Slumber is not connected"
             if (content != null) handler.postDelayed(this, 2000)
         }
     }
@@ -70,12 +72,14 @@ class SharingFragment : Fragment() {
         super.onCreate(state)
         selectedPeer = state?.getString("peer") ?: arguments?.getString("peer")
         page = state?.getInt("page") ?: arguments?.getInt("page", 0) ?: 0
+        showActivity = state?.getBoolean("showActivity") ?: false
         state?.getBundle("drafts")?.let { b -> b.keySet().forEach { linkDrafts[it] = b.getString(it).orEmpty() } }
     }
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putString("peer", selectedPeer)
         state.putInt("page", page)
+        state.putBoolean("showActivity", showActivity)
         state.putBundle("drafts", Bundle().apply { linkDrafts.forEach { (id, text) -> putString(id, text) } })
     }
     private fun liveState(): String {
@@ -137,16 +141,38 @@ class SharingFragment : Fragment() {
     private var content: LinearLayout? = null
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         val context=requireContext()
-        content=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; val p=(24*resources.displayMetrics.density).toInt(); setPadding(p,p,p,p) }
+        content=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; setPadding(20.dp(), 16.dp(), 20.dp(), 24.dp()) }
         return ScrollView(context).apply { addView(content) }
     }
     override fun onViewCreated(view: View, state: Bundle?) {
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
     }
-    override fun onResume() { super.onResume(); org.kde.kdeconnect.pingora.PingoraNotificationListener.ensureConnected(requireContext()); render(); selectedPeer?.let {KdeConnect.getInstance().devices[it]?.getPlugin<BridgePlugin>()?.apply {if(canSend("battery")) send("battery_request",JSONObject());requestLaptopStatus()}}; handler.removeCallbacks(refreshStatus); handler.post(refreshStatus) }
-    override fun onPause() { handler.removeCallbacks(refreshStatus); super.onPause() }
+    override fun onResume() {
+        super.onResume()
+        if (content?.childCount == 0 || lastLiveState != liveState() || page == 3) render()
+        back.isEnabled = page == 2 || showActivity
+        if (page == 3) {
+            val context = requireContext().applicationContext
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) { WidgetPreviews.register(context) }
+            return
+        }
+        org.kde.kdeconnect.pingora.PingoraNotificationListener.ensureConnected(requireContext())
+        selectedPeer?.let { KdeConnect.getInstance().devices[it]?.getPlugin<BridgePlugin>() }?.apply {
+            if (laptopStatusAt == 0L || android.os.SystemClock.elapsedRealtime() - laptopStatusAt >= 30_000L) {
+                if (canSend("battery")) send("battery_request", JSONObject())
+                requestLaptopStatus()
+            }
+        }
+        handler.removeCallbacks(refreshStatus)
+        handler.post(refreshStatus)
+    }
+    override fun onPause() {
+        back.isEnabled = false
+        handler.removeCallbacks(refreshStatus)
+        super.onPause()
+    }
     private fun render() {
-        val context=requireContext(); val layout=content ?: return; back.isEnabled=page==2 || showActivity; layout.removeAllViews(); batteryLabel=null; slumberLabel=null;telemetryLabel=null;syncLabel=null;profileLabel=null
+        val context=requireContext(); val layout=content ?: return; back.isEnabled=isResumed && (page==2 || showActivity); layout.removeAllViews(); connectionLabel=null; batteryLabel=null;telemetryLabel=null;syncLabel=null;profileButtons.clear()
         fun text(value:String, heading:Boolean=false): TextView {
             return TextView(context).apply {
                 text=value; textSize=if(heading) 20f else 15f
@@ -155,57 +181,26 @@ class SharingFragment : Fragment() {
                 layout.addView(this)
             }
         }
-        fun button(label:String, enabled:Boolean=true, action:()->Unit) {
-            layout.addView(Button(context).apply {
-                text=label; isAllCaps=false; isEnabled=enabled; alpha=if(enabled) 1f else 0.45f; strokeWidth=0;
-                if(label!="Send file" && label!="Send clipboard") {backgroundTintList=android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT);setTextColor(com.google.android.material.color.MaterialColors.getColor(this,com.google.android.material.R.attr.colorOnSurface))}; cornerRadius=(16*resources.displayMetrics.density).toInt()
-                minimumHeight=(56*resources.displayMetrics.density).toInt()
-                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=(8*resources.displayMetrics.density).toInt() }
-                setOnClickListener {action()}
-            })
+        fun button(label: String, enabled: Boolean = true, action: () -> Unit) {
+            addAction(layout, label, enabled = enabled, run = action)
         }
-        val devices=KdeConnect.getInstance().devices.values.filter {it.isPaired}.toList()
-        val current=devices.firstOrNull { it.deviceId==selectedPeer } ?: devices.firstOrNull {it.isReachable} ?: devices.firstOrNull()
-        selectedPeer=current?.deviceId
-        if((page==0 && !showActivity) || page==2) {renderDashboard(layout,current,page==2);lastLiveState=liveState();return}
-        if(page==0 || page==2) {
-            val card=com.google.android.material.card.MaterialCardView(context).apply {
-                radius=24*resources.displayMetrics.density
-                strokeWidth=0
-                setCardBackgroundColor(com.google.android.material.color.MaterialColors.getColor(layout,com.google.android.material.R.attr.colorSurfaceContainer))
-                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=(24*resources.displayMetrics.density).toInt()}
-            }
-            val cardContent=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;setPadding(24.dp(),16.dp(),24.dp(),20.dp())}
-            layout.addView(card)
-            card.addView(cardContent)
-            val heading=TextView(context).apply {text=current?.name ?: "Connect your laptop";textSize=24f;setTypeface(typeface,android.graphics.Typeface.BOLD)}
-            cardContent.addView(heading)
-            batteryLabel=TextView(context).apply {
-                text=current?.getPlugin<BridgePlugin>()?.laptopBattery?.removePrefix("Laptop battery: ") ?: "Battery unavailable"
-                textSize=34f;setTypeface(typeface,android.graphics.Typeface.BOLD)
-                setTextColor(com.google.android.material.color.MaterialColors.getColor(this,androidx.appcompat.R.attr.colorPrimary))
-                setPadding(0,16.dp(),0,8.dp())
-            }
-            cardContent.addView(batteryLabel)
-        connectionLabel=text(when {
-            current==null -> "No laptop paired"
-            !current.isReachable -> "Offline · Showing saved readings"
-            SharingPolicy.preferences(context).getBoolean("${current.deviceId}.paused",false) -> "Sharing paused · Resume in Settings."
-            current.getPlugin<BridgePlugin>()?.isReady != true -> "Connecting to laptop…"
-            else -> current.connectionLabel
-        })
-            layout.removeView(connectionLabel)
-            cardContent.addView(connectionLabel)
-        } else text("Settings", true)
-        val visibleDevices = devices.withoutOfflineDuplicates()
-        if(visibleDevices.size>1) button("Switch laptop") {
-            com.google.android.material.dialog.MaterialAlertDialogBuilder(context).setTitle("Choose a laptop")
-                .setItems(visibleDevices.map {"${it.name} · ${if(it.isReachable) "Connected" else "Saved offline"} · ${it.deviceId.takeLast(6)}"}.toTypedArray()) {_,index -> selectedPeer=visibleDevices[index].deviceId; render()}.show()
+        val devices = KdeConnect.getInstance().devices.values.filter { it.isPaired }
+        val current = devices.firstOrNull { it.deviceId == selectedPeer }
+            ?: devices.firstOrNull { it.isReachable } ?: devices.firstOrNull()
+        selectedPeer = current?.deviceId
+        if ((page == 0 && !showActivity) || page == 2) {
+            renderDashboard(layout, current, page == 2, devices)
+            lastLiveState = liveState()
+            return
         }
-        if(page==2) button("Back to Home") {page=0;render()}
-        if(page==0 && current!=null) button("Laptop details") {page=2;render()}
+        if (showActivity) {
+            addHomeBackAction(layout)
+        } else {
+            text("Settings", true)
+        }
         lastLiveState=liveState()
         if(page==3) {
+        if (devices.size > 1) button("Switch laptop") { chooseLaptop(devices) }
         val savedDevices=devices.filter {!it.isReachable}
         if(savedDevices.isNotEmpty()) button("Saved laptops (${savedDevices.size})") {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(context).setTitle("Saved offline laptops")
@@ -223,7 +218,7 @@ class SharingFragment : Fragment() {
                 .setAction(org.kde.kdeconnect.pingora.ClipboardSendActivity.CHOOSE_LAPTOP))
         }
         text("Screenshots", true)
-        text("Nothing OS saves screenshots without copying them. Allow your Screenshots folder so Send clipboard includes a capture from the last 10 minutes if it is newer than your copied item. Nothing is sent automatically.")
+        text("Choose your Screenshots folder to include a recent capture when you tap Send clipboard. The capture must be newer than your clipboard and taken within the last 10 minutes. Images require an updated Pingly app running in a desktop session.")
         button("Choose Screenshots folder") {
             screenshotPicker.launch(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3APictures%2FScreenshots"))
         }
@@ -234,13 +229,11 @@ class SharingFragment : Fragment() {
             }
         }
         if(android.os.Build.VERSION.SDK_INT>=26) {
-            button("Add devices widget") { org.kde.kdeconnect.pingora.WidgetPreviews.pin(context, laptop = true) }
-            button("Add clipboard widget") { org.kde.kdeconnect.pingora.WidgetPreviews.pin(context, laptop = false) }
-            button("Add InstaBox Resume widget") {
-                org.kde.kdeconnect.pingora.WidgetPreviews.pin(context, org.kde.kdeconnect.pingora.ResumeWidget::class.java)
-            }
+            button("Add devices widget") { WidgetPreviews.pin(context, WidgetPreviews.Kind.DEVICES) }
+            button("Add clipboard widget") { WidgetPreviews.pin(context, WidgetPreviews.Kind.CLIPBOARD) }
+            button(getString(R.string.pingora_file_send_add_widget)) { WidgetPreviews.pin(context, WidgetPreviews.Kind.SEND_FILE) }
         }
-        button("Private network addresses") { startActivity(Intent(context, CustomDevicesActivity::class.java)) }
+        button("Advanced network addresses") { startActivity(Intent(context, CustomDevicesActivity::class.java)) }
         button("Tailscale app routing") {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
                 "https://tailscale.com/docs/features/client/android-app-split-tunneling"
@@ -288,21 +281,10 @@ class SharingFragment : Fragment() {
                 })
             }
             }
-            if(page==0) {
-            text("Send to laptop", true)
-            text("Send something. Keep going on your laptop.")
-            if(bridge?.canSend("files")!=true || bridge.canSend("clipboard")!=true)
-                text("Some actions are unavailable. Check the connection and feature switches in Settings on both devices.")
-            button("Send clipboard") {
-                sendClipboardFrom(requireActivity())
-            }
-            button("Send file", bridge?.canSend("files")==true) { selectedPeer=device.deviceId;filePicker.launch(arrayOf("*/*")) }
-            }
-            if(page==0 && showActivity) {
-
+            if (showActivity) {
             text("Transfers & links", true)
             if(bridge?.files?.snapshot().isNullOrEmpty() && bridge?.receivedLinks().isNullOrEmpty())
-                text("Nothing received yet. Incoming files and links will appear here. Files ask for your approval before downloading.")
+                text("No transfers or received links yet.")
             bridge?.files?.snapshot()?.forEach {offer->
                 text(offer.name)
                 val stateLabel=when(offer.state) {
@@ -326,112 +308,256 @@ class SharingFragment : Fragment() {
                 button("Open received link") {try {if(BridgePlugin.validUrl(value)) startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(value)))}catch(_:Exception){message("No app could open this link.")}}
             }
             }
-            if(page==2) {
-            text("Laptop controls", true)
-            batteryLabel=text(bridge?.laptopBattery ?: "Battery status unavailable")
-            button("Refresh battery", bridge?.canSend("battery")==true) {if(bridge?.canSend("battery")==true)bridge.send("battery_request",JSONObject())}
-            button("Ring laptop · 30 seconds", bridge?.canSend("ring")==true) {
-                message(if(bridge?.canSend("ring")==true && bridge.send("ring",JSONObject())) "Ring requested for 30 seconds." else "Ring request could not be sent.")
-            }
-            button("Stop laptop ringing") {bridge?.send("ring_stop",JSONObject())}
-            text("Slumber", true)
-            text("Optional controls for your laptop’s Slumber setup.")
-            button(if(advanced) "Hide Slumber controls" else "Show Slumber controls") {advanced=!advanced;render()}
-            if(advanced) {
-            slumberLabel=text(bridge?.slumberStatus ?: "Slumber connection unavailable")
-            button("Refresh Slumber status", bridge?.canSend("slumber")==true) {if(bridge?.canSend("slumber")==true) bridge.send("slumber_status",JSONObject()) else message("Enable Slumber on both devices first.")}
-            for(mode in listOf("sleep","slumber")) button("On lid close: $mode", bridge?.canSend("slumber")==true) {if(bridge?.canSend("slumber")==true) {bridge.send("slumber_lid",JSONObject().put("value",mode));message("Lid preference requested. Waiting for laptop status.")}else message("Enable Slumber on both devices first.")}
-            button("Activate Slumber", bridge?.canSend("slumber")==true) {if(bridge?.canSend("slumber")==true) {bridge.send("slumber_activate",JSONObject());message("Slumber activation requested. Check the status above.")} else message("Enable Slumber on both devices first.")}
-            }
-            button("Stop phone ringing") {device.getPlugin<BridgePlugin>()?.stopLocalRing()}
         }
-            }
-        if(page==0 && current!=null) button(if(showActivity) "Hide transfers & links" else "Transfers & received links") {showActivity=!showActivity;render()}
-        if(page==2) button("Reconnect") {org.kde.kdeconnect.BackgroundService.ForceRefreshConnections(context);render()}
-        if(current!=null && !current.isReachable) button("Connection help") {(activity as? MainActivity)?.openPingoraPage("health")}
+        if (!current.isReachable) button("Connection help") {
+            (activity as? MainActivity)?.openPingoraPage("health")
+        }
     }
-    override fun onDestroyView() { handler.removeCallbacks(refreshStatus); snackbar?.dismiss(); snackbar=null; connectionLabel=null; batteryLabel=null; slumberLabel=null;telemetryLabel=null;syncLabel=null;profileLabel=null; content=null; super.onDestroyView() }
-    private fun renderDashboard(root: LinearLayout, peer: org.kde.kdeconnect.Device?, details: Boolean) {
-        val context=requireContext()
-        val bridge=peer?.getPlugin<BridgePlugin>()
-        val saved=peer?.let {org.kde.kdeconnect.pingora.LaptopTelemetry.read(context,it.deviceId)}
-            ?: org.kde.kdeconnect.pingora.LaptopTelemetry.Snapshot(JSONObject(),0)
-        fun label(parent: LinearLayout,value: String,size: Float=15f,bold: Boolean=false): TextView = TextView(context).apply {
-            text=value;textSize=size;if(bold)setTypeface(typeface,android.graphics.Typeface.BOLD)
-            setPadding(0,6.dp(),0,6.dp());parent.addView(this)
-        }
-        fun action(parent: LinearLayout,title: String,enabled: Boolean=true,primary: Boolean=false,run:()->Unit) {
-            parent.addView(Button(context).apply {
-                text=title;isAllCaps=false;isEnabled=enabled;minimumHeight=48.dp();cornerRadius=14.dp()
-                if(!primary) {backgroundTintList=android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT);setTextColor(com.google.android.material.color.MaterialColors.getColor(this,androidx.appcompat.R.attr.colorPrimary))}
-                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=4.dp()};setOnClickListener {run()}
-            })
-        }
-        label(root,if(details) "Laptop controls" else "Your workspace",24f,true)
-        val card=com.google.android.material.card.MaterialCardView(context).apply {
-            radius=20.dp().toFloat();strokeWidth=0;cardElevation=0f
-            setCardBackgroundColor(com.google.android.material.color.MaterialColors.getColor(root,com.google.android.material.R.attr.colorSurfaceContainer))
-            layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=12.dp();bottomMargin=12.dp()}
-        }
-        val inner=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL;setPadding(20.dp(),16.dp(),20.dp(),16.dp())}
-        root.addView(card);card.addView(inner)
-        label(inner,peer?.name ?: "Connect your laptop",20f,true)
-        connectionLabel=label(inner,if(peer?.isReachable==true && bridge?.isReady==true) peer.connectionLabel else "Offline · Last saved status",13f)
-        val level=saved.data.optJSONObject("battery")?.optInt("level",-1) ?: -1
-        batteryLabel=label(inner,if(level in 0..100) "$level%" else "—",42f,true).apply {
-            setTextColor(com.google.android.material.color.MaterialColors.getColor(this,androidx.appcompat.R.attr.colorPrimary))
-        }
-        val metricsRow=LinearLayout(context).apply {orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL}
-        inner.removeView(batteryLabel)
-        metricsRow.addView(batteryLabel,LinearLayout.LayoutParams(0,-2,1f))
-        telemetryLabel=TextView(context).apply {
-            text=org.kde.kdeconnect.pingora.LaptopWidget.metrics(saved.data).replace(" · ","\n")
-            textSize=16f;setTypeface(typeface,android.graphics.Typeface.BOLD)
-            metricsRow.addView(this,LinearLayout.LayoutParams(0,-2,1f))
-        }
-        inner.addView(metricsRow)
-        label(inner,"Laptop battery · System usage",12f)
-        syncLabel=label(inner,saved.age()+if(peer?.isReachable==true) "" else " · Saved reading",12f)
-        profileLabel=label(inner,org.kde.kdeconnect.pingora.LaptopWidget.profileLabel(saved.data.optString("power_profile")),14f)
-        action(root,"Refresh status",peer?.isReachable==true) {bridge?.requestLaptopStatus();message("Requesting a fresh laptop reading…")}
-        if(peer==null) {action(root,"Pair a laptop",primary=true) {(activity as? MainActivity)?.openPingoraPage("devices")};return}
-        if(!details) {
-            label(root,"Send from phone",17f,true)
-            val sendActions=LinearLayout(context).apply {orientation=LinearLayout.HORIZONTAL;root.addView(this)}
-            action(sendActions,"Send clipboard",primary=true) {
-                sendClipboardFrom(requireActivity())
+    override fun onDestroyView() { handler.removeCallbacks(refreshStatus); snackbar?.dismiss(); snackbar=null; connectionLabel=null; batteryLabel=null;telemetryLabel=null;syncLabel=null;profileButtons.clear(); content=null; super.onDestroyView() }
+    private fun addAction(
+        parent: LinearLayout,
+        title: String,
+        enabled: Boolean = true,
+        primary: Boolean = false,
+        icon: Int = 0,
+        run: () -> Unit,
+    ): Button {
+        val style = if (primary) MaterialR.attr.materialButtonStyle else MaterialR.attr.materialButtonOutlinedStyle
+        return Button(parent.context, null, style).apply {
+            text = title
+            isAllCaps = false
+            isEnabled = enabled
+            minimumHeight = 52.dp()
+            cornerRadius = 12.dp()
+            if (icon != 0) {
+                setIconResource(icon)
+                iconSize = 18.dp()
+                iconPadding = 8.dp()
+                iconGravity = Button.ICON_GRAVITY_TEXT_START
             }
-            action(sendActions,"Send file",bridge?.canSend("files")==true && peer.isReachable,true) {filePicker.launch(arrayOf("*/*"))}
-            for(index in 0 until sendActions.childCount) sendActions.getChildAt(index).layoutParams=LinearLayout.LayoutParams(0,60.dp(),1f).apply {setMargins(if(index==0)0 else 4.dp(),0,if(index==0)4.dp() else 0,0)}
-            action(root,"Transfers & received links") {showActivity=true;render()}
-            action(root,"Power & lid controls") {page=2;render()}
-            action(root,"Connection help") {(activity as? MainActivity)?.openPingoraPage("health")}
-        } else {
-            action(root,"Back to Home") {page=0;render()}
-            label(root,"Power profile",18f,true)
-            label(root,"Applies to the laptop. The profile icon appears on your widget.",13f)
-            val fresh=bridge?.isReady==true && bridge.laptopStatusAt>0 && android.os.SystemClock.elapsedRealtime()-bridge.laptopStatusAt in 0..90_000
-            val profiles=saved.data.optJSONArray("power_profiles")
-            val available=(0 until (profiles?.length() ?: 0)).map {profiles!!.optString(it)}
-            for(value in listOf("power-saver","balanced","performance")) {
-                action(root,org.kde.kdeconnect.pingora.LaptopWidget.profileLabel(value),fresh && bridge?.canSend("power")==true && value in available) {
-                    if(bridge?.send("power_profile",JSONObject().put("value",value))==true) message("Requested profile. Waiting for the laptop to confirm.")
-                }
-            }
-            label(root,"Device actions",18f,true)
-            action(root,"Ring laptop",bridge?.canSend("ring")==true && peer.isReachable) {bridge?.send("ring",JSONObject())}
-            action(root,"Stop ringing") {bridge?.send("ring_stop",JSONObject())}
-            action(root,"Activate Slumber",fresh && bridge?.canSend("slumber")==true) {
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(context).setTitle("Activate Slumber?")
-                    .setMessage("This locks your laptop and switches its displays off.")
-                    .setPositiveButton("Activate") {_,_->bridge?.send("slumber_activate",JSONObject())}.setNegativeButton("Cancel",null).show()
-            }
-            label(root,"When the lid closes",18f,true)
-            label(root,"Change the lid preference. This does not sleep or lock the laptop now.",13f)
-            for(value in listOf("sleep","slumber")) action(root,value.replaceFirstChar {it.uppercase()},fresh && bridge?.canSend("slumber")==true && saved.data.optJSONObject("slumber")?.optBoolean("lid_control")==true) {
-                bridge?.send("slumber_lid",JSONObject().put("value",value));message("Requested lid mode: $value")
-            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp() }
+            parent.addView(this)
+            setOnClickListener { run() }
         }
     }
 
+    private fun openHomePage(destination: Int, transfers: Boolean = false) {
+        page = destination
+        showActivity = transfers
+        render()
+        (view as? ScrollView)?.scrollTo(0, 0)
+    }
+
+    private fun addHomeBackAction(parent: LinearLayout) {
+        addAction(parent, "Back to Home", icon = R.drawable.ic_pingly_back_24) { openHomePage(0) }
+            .layoutParams = LinearLayout.LayoutParams(-2, -2)
+    }
+
+    private fun chooseLaptop(devices: List<Device>) {
+        val sorted = devices.sortedWith(compareBy({ !it.isReachable }, { it.name.lowercase() }, { it.deviceId }))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Choose a laptop")
+            .setItems(sorted.map {
+                val status = if (it.isReachable) "Connected" else "Saved offline"
+                "${it.name} · $status · ${it.deviceId.takeLast(6)}"
+            }.toTypedArray()) { _, index ->
+                val laptop = sorted[index]
+                selectedPeer = laptop.deviceId
+                laptop.getPlugin<BridgePlugin>()?.requestLaptopStatus()
+                render()
+            }.show()
+    }
+
+    private fun connectionStatus(peer: Device?, bridge: BridgePlugin?) = when {
+        peer == null -> "No laptop paired"
+        !peer.isReachable -> "Offline · Showing saved readings"
+        SharingPolicy.preferences(requireContext()).getBoolean("${peer.deviceId}.paused", false) ->
+            "Sharing paused · Resume in Settings."
+        bridge?.isReady != true -> "Connecting to laptop…"
+        else -> peer.connectionLabel
+    }
+
+    private fun renderDashboard(
+        root: LinearLayout,
+        peer: Device?,
+        details: Boolean,
+        devices: List<Device>,
+    ) {
+        val context = root.context
+        val bridge = peer?.getPlugin<BridgePlugin>()
+        val border = MaterialColors.getColor(root, MaterialR.attr.colorOutlineVariant)
+        val muted = MaterialColors.getColor(root, MaterialR.attr.colorOnSurfaceVariant)
+        val slate = MaterialColors.getColor(root, MaterialR.attr.colorOnSurface)
+        val raised = MaterialColors.getColor(root, MaterialR.attr.colorSurfaceContainerHighest)
+        val wideActions = resources.configuration.screenWidthDp >= 360 &&
+            resources.configuration.fontScale <= 1.2f
+        fun label(
+            parent: LinearLayout,
+            value: String,
+            size: Float = 15f,
+            bold: Boolean = false,
+            secondary: Boolean = false,
+        ) = TextView(context).apply {
+            text = value
+            textSize = size
+            setTextColor(if (secondary) muted else slate)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        fun group(): LinearLayout {
+            val card = MaterialCardView(context).apply {
+                radius = 18.dp().toFloat()
+                strokeWidth = 1.dp()
+                strokeColor = border
+                cardElevation = 0f
+                setCardBackgroundColor(MaterialColors.getColor(root, MaterialR.attr.colorSurface))
+            }
+            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp() })
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(16.dp(), 16.dp(), 16.dp(), 16.dp())
+                card.addView(this)
+            }
+        }
+
+        fun row(parent: LinearLayout) = LinearLayout(context).apply {
+            orientation = if (wideActions) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp() })
+        }
+
+        fun finishRow(row: LinearLayout) {
+            if (!wideActions) return
+            row.gravity = Gravity.CENTER_VERTICAL
+            for (index in 0 until row.childCount) {
+                val child = row.getChildAt(index)
+                child.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = 8.dp()
+                }
+                if (child is Button) {
+                    child.setPaddingRelative(10.dp(), child.paddingTop, 10.dp(), child.paddingBottom)
+                }
+            }
+        }
+
+        if (details) {
+            addHomeBackAction(root)
+            label(root, "Laptop details", 23f, bold = true).setPadding(0, 12.dp(), 0, 0)
+        }
+        val summary = group()
+        if (peer == null) {
+            label(summary, getString(R.string.pairing_setup_title), 20f, bold = true)
+            label(summary, getString(R.string.home_pairing_hint), secondary = true)
+            addAction(summary, getString(R.string.home_pair_laptop), primary = true) {
+                (activity as? MainActivity)?.openPingoraPage("devices")
+            }
+            return
+        }
+
+        val saved = org.kde.kdeconnect.pingora.LaptopTelemetry.read(context, peer.deviceId)
+        label(summary, peer.name, 21f, bold = true)
+        connectionLabel = label(summary, connectionStatus(peer, bridge), 13f, secondary = true)
+        val level = saved.data.optJSONObject("battery")?.optInt("level", -1) ?: -1
+        val metrics = row(summary)
+        val battery = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val usage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        metrics.addView(battery)
+        metrics.addView(usage)
+        label(battery, "Laptop battery", 12f, secondary = true)
+        batteryLabel = label(battery, if (level in 0..100) "$level%" else "—", 32f, bold = true)
+        telemetryLabel = label(
+            usage,
+            org.kde.kdeconnect.pingora.LaptopWidget.metrics(saved.data).replace(" · ", "\n"),
+            15f,
+            bold = true,
+        )
+        finishRow(metrics)
+        syncLabel = label(summary, saved.age(), 12f, secondary = true)
+        if (details) {
+            val profile = saved.data.optString("power_profile")
+            addAction(summary, "Refresh status", enabled = peer.isReachable, icon = R.drawable.ic_pingly_refresh_24) {
+                bridge?.requestLaptopStatus()
+                message("Requesting a fresh laptop reading…")
+            }
+            val profiles = group()
+            label(profiles, "Power profile", 17f, bold = true)
+            val fresh = bridge?.isReady == true && bridge.laptopStatusAt > 0 &&
+                android.os.SystemClock.elapsedRealtime() - bridge.laptopStatusAt in 0..90_000
+            val available = saved.data.optJSONArray("power_profiles")
+            val profileList = (0 until (available?.length() ?: 0)).map { available!!.optString(it) }
+            val selectedFill = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
+                intArrayOf(raised, android.graphics.Color.TRANSPARENT),
+            )
+            val selectedStroke = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
+                intArrayOf(MaterialColors.getColor(root, MaterialR.attr.colorOutline), border),
+            )
+            for ((value, icon) in listOf(
+                "power-saver" to R.drawable.ic_pingly_saver_24,
+                "balanced" to R.drawable.ic_pingly_balanced_24,
+                "performance" to R.drawable.ic_pingly_performance_24,
+            )) {
+                profileButtons[value] = addAction(profiles,
+                    org.kde.kdeconnect.pingora.LaptopWidget.profileLabel(value),
+                    enabled = fresh && bridge?.canSend("power") == true && value in profileList,
+                    icon = icon) {
+                    if (bridge?.send("power_profile", JSONObject().put("value", value)) == true) {
+                        message("Requested profile. Waiting for the laptop to confirm.")
+                    }
+                }.apply {
+                    backgroundTintList = selectedFill
+                    strokeColor = selectedStroke
+                    isSelected = value == profile
+                }
+            }
+            val actions = group()
+            label(actions, "Device actions", 17f, bold = true)
+            val ringing = row(actions)
+            addAction(ringing, "Ring laptop", enabled = bridge?.canSend("ring") == true && peer.isReachable) {
+                bridge?.send("ring", JSONObject())
+            }
+            addAction(ringing, "Stop ringing") { bridge?.send("ring_stop", JSONObject()) }
+            finishRow(ringing)
+            addAction(actions, "Activate Slumber", enabled = fresh && bridge?.canSend("slumber") == true) {
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(context).setTitle("Activate Slumber?")
+                    .setMessage("This locks your laptop and switches its displays off.")
+                    .setPositiveButton("Activate") { _, _ -> bridge?.send("slumber_activate", JSONObject()) }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            val lid = group()
+            label(lid, "When the lid closes", 17f, bold = true)
+            label(lid, "Changes what happens the next time you close the lid.", 13f, secondary = true)
+            val lidActions = row(lid)
+            for (value in listOf("sleep", "slumber")) {
+                addAction(lidActions, value.replaceFirstChar { it.uppercase() },
+                    enabled = fresh && bridge?.canSend("slumber") == true &&
+                        saved.data.optJSONObject("slumber")?.optBoolean("lid_control") == true) {
+                    bridge?.send("slumber_lid", JSONObject().put("value", value))
+                    message("Requested lid mode: $value")
+                }
+            }
+            finishRow(lidActions)
+        } else {
+            val laptopActions = row(summary)
+            addAction(laptopActions, "Laptop details", icon = R.drawable.ic_pingly_forward_24) {
+                openHomePage(2)
+            }
+            if (devices.size > 1) addAction(laptopActions, "Switch laptop", icon = R.drawable.ic_pingly_swap_24) { chooseLaptop(devices) }
+            finishRow(laptopActions)
+            val sharing = group()
+            label(sharing, "Send to laptop", 17f, bold = true)
+            addAction(sharing, "Send clipboard", primary = true, icon = R.drawable.ic_pingly_clipboard_24) {
+                sendClipboardFrom(requireActivity())
+            }
+            addAction(sharing, "Send file", enabled = bridge?.canSend("files") == true && peer.isReachable,
+                icon = R.drawable.ic_pingly_file_24) {
+                filePicker.launch(arrayOf("*/*"))
+            }
+            addAction(root, "Transfers & links") { openHomePage(0, transfers = true) }
+            if (!peer.isReachable || bridge?.isReady != true) addAction(root, "Connection help") {
+                (activity as? MainActivity)?.openPingoraPage("health")
+            }
+        }
+    }
 }

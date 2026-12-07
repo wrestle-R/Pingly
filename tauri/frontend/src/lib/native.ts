@@ -61,19 +61,6 @@ export interface FeatureSnapshot {
   >;
   links: [string, string][];
 }
-export interface Health {
-  paired: boolean;
-  native_service: boolean;
-  transport: string;
-  notifications: string;
-  slumber: {
-    available: boolean;
-    active: boolean;
-    secure: boolean;
-    lid_ready: boolean;
-    lid_action: string;
-  };
-}
 export interface Calls {
   available: boolean;
   private_hidden: boolean;
@@ -105,7 +92,10 @@ export function uniquePeers(peers: Peer[]): Peer[] {
   const identities = new Map<string, Peer>();
   for (const peer of peers) {
     const old = identities.get(peer.id);
-    if (!old || (!old.paired && peer.paired)) identities.set(peer.id, peer);
+    if (!old || (!old.paired && peer.paired) ||
+        (old.paired === peer.paired && !old.reachable && peer.reachable)) {
+      identities.set(peer.id, peer);
+    }
   }
   return [...identities.values()]
     .filter(
@@ -116,42 +106,84 @@ export function uniquePeers(peers: Peer[]): Peer[] {
         Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name),
     );
 }
+
+export function deviceIdentityLabels(peers: Peer[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const names = new Map<string, Peer[]>();
+  for (const peer of peers) {
+    const name = peer.name.trim().toLowerCase();
+    const group = names.get(name) ?? [];
+    group.push(peer);
+    names.set(name, group);
+  }
+  for (const group of names.values()) {
+    if (group.length < 2) continue;
+    for (const peer of group) {
+      const suffix = peer.id.slice(-6);
+      labels.set(peer.id, group.some(other => other.id !== peer.id && other.id.endsWith(suffix)) ? peer.id : suffix);
+    }
+  }
+  return labels;
+}
 export function usePoll<T>(
   command: string,
   args: Record<string, unknown> = {},
-  interval = 3000,
+  interval: number | null = 3000,
+  { enabled = true, onError }: {
+    enabled?: boolean;
+    onError?: (data: T) => T | null;
+  } = {},
 ) {
   const key = JSON.stringify(args);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{
+    command: string;
+    key: string;
     data: T | null;
     error: string;
-    loading: boolean;
-  }>({ data: null, error: "", loading: true });
+  }>();
+  useEffect(() => setState(undefined), [command, key, enabled]);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true,
-      pending = false;
+      pending = false,
+      completed = false;
     const load = async () => {
-      if (pending || document.hidden) return;
+      if (pending || document.hidden || (interval === null && completed)) return;
       pending = true;
       try {
         const data = await invoke<T>(command, JSON.parse(key));
-        if (alive) setState({ data, error: "", loading: false });
+        if (alive) setState({ command, key, data, error: "" });
       } catch (error) {
-        if (alive)
-          setState({ data: null, error: errorText(error), loading: false });
+        if (alive) {
+          setState(previous => ({
+            command,
+            key,
+            data: previous?.command === command && previous.key === key && previous.data != null
+              ? onError?.(previous.data) ?? null
+              : null,
+            error: errorText(error),
+          }));
+        }
       } finally {
         pending = false;
+        completed = true;
       }
     };
     void load();
-    const timer = setInterval(load, interval);
+    const timer = interval === null ? undefined : setInterval(load, interval);
     document.addEventListener("visibilitychange", load);
     return () => {
       alive = false;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [command, key, interval, revision]);
-  return { ...state, refresh: () => setRevision((value) => value + 1) };
+  }, [command, key, interval, revision, enabled, onError]);
+  const current = enabled && state?.command === command && state.key === key ? state : undefined;
+  return {
+    data: current?.data ?? null,
+    error: current?.error ?? "",
+    loading: !current,
+    refresh: () => setRevision(value => value + 1),
+  };
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import org.kde.kdeconnect.DeviceInfo
@@ -32,7 +33,9 @@ import org.kde.kdeconnect.helpers.DeviceHelper
 import org.kde.kdeconnect.helpers.ThreadHelper
 import org.kde.kdeconnect.helpers.TrustedDevices
 import org.kde.kdeconnect.helpers.TrustedNetworkHelper
+import org.kde.kdeconnect.helpers.isCGNAT
 import org.kde.kdeconnect.helpers.isPrivateAddress
+import org.kde.kdeconnect.helpers.isTailscaleIpv6
 import org.kde.kdeconnect.helpers.readLineBounded
 import org.kde.kdeconnect.helpers.security.SslHelper
 import org.kde.kdeconnect.ui.CustomDevicesActivity
@@ -89,6 +92,7 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
 
     private val networkChangeScope = CoroutineScope(Dispatchers.IO)
     private var networkChangeJob: Job? = null
+    private var tailnetRetryJob: Job? = null
     @Volatile
     private var isStopped = true
 
@@ -503,9 +507,25 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         }
     }
 
+    private fun hasLocalNetworkAccess() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    private fun discoverTailnetDevices(advancedTailnetAddresses: List<InetAddress> = emptyList()) {
+        if (isStopped || !hasLocalNetworkAccess()) return
+        val network = PairedTailnetRoutes.activeNetwork(context) ?: return
+        val remembered = TrustedDevices.getAllTrustedDevices(context)
+            .asSequence()
+            .mapNotNull { id -> PairedTailnetRoutes.address(context, id)?.let { id to it } }
+            .toList()
+        val connectedAddresses = remembered.filter { (id, _) -> visibleDevices.containsKey(id) }.map { it.second }.toSet()
+        val addresses = (remembered.map { it.second } + advancedTailnetAddresses).distinct() - connectedAddresses
+        if (addresses.isNotEmpty()) {
+            sendUdpIdentityPacket(addresses, network, requireNetwork = true)
+        }
+    }
+
     private fun broadcastUdpIdentityPacket(network: Network?) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+        if (!hasLocalNetworkAccess()) {
             Log.w("LanLinkProvider", "Will not UDP broadcast, missing ACCESS_LOCAL_NETWORK permission")
             return
         }
@@ -517,19 +537,19 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
                 Log.i("LanLinkProvider", "Current network isn't trusted, not broadcasting")
             }
             updateCustomDevicesList()
+            val (tailnetAddresses, localAddresses) = customDeviceAddresses.partition { it.isCGNAT || it.isTailscaleIpv6 }
+            discoverTailnetDevices(tailnetAddresses)
             if (ipList.isNotEmpty()) {
                 sendUdpIdentityPacket(ipList, network)
             }
-            // Explicit addresses follow Android's default routes, including an active VPN.
-            val customAddresses = customDeviceAddresses
-            if (customAddresses.isNotEmpty()) {
-                sendUdpIdentityPacket(customAddresses, null)
+            if (localAddresses.isNotEmpty()) {
+                sendUdpIdentityPacket(localAddresses, null)
             }
         }
     }
 
     @WorkerThread
-    fun sendUdpIdentityPacket(ipList: List<InetAddress>, network: Network?) {
+    fun sendUdpIdentityPacket(ipList: List<InetAddress>, network: Network?, requireNetwork: Boolean = false) {
         val tcpServer = tcpServer
         if (tcpServer?.isBound != true) {
             Log.i("LanLinkProvider", "Won't broadcast UDP packet if TCP socket is not ready yet")
@@ -558,6 +578,10 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
                     network.bindSocket(socket)
                 } catch (e: IOException) {
                     Log.w("LanLinkProvider", "Couldn't bind socket to the network")
+                    if (requireNetwork) {
+                        socket.closeSafe()
+                        return
+                    }
                     e.printStackTrace()
                 }
             }
@@ -599,6 +623,13 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         }
 
         broadcastUdpIdentityPacket(null)
+        tailnetRetryJob?.cancel()
+        tailnetRetryJob = networkChangeScope.launch {
+            while (isActive) {
+                delay(TAILNET_RETRY_MS)
+                discoverTailnetDevices()
+            }
+        }
     }
 
     @Synchronized
@@ -641,6 +672,8 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
     override fun onStop() {
         //Log.i("KDE/LanLinkProvider", "onStop");
         isStopped = true
+        tailnetRetryJob?.cancel()
+        tailnetRetryJob = null
         customDevicePreferences.unregisterOnSharedPreferenceChangeListener(customDeviceListener)
         synchronized(mdnsDiscovery) {
             mdnsDiscovery.stopAnnouncing()
@@ -677,6 +710,7 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         private const val MAX_RATE_LIMIT_ENTRIES: Int = 255
         private const val MAX_UNPAIRED_CONNECTIONS: Int = 42
         private const val NETWORK_CHANGE_DEBOUNCE_MS: Long = 200
+        private const val TAILNET_RETRY_MS: Long = 15_000
 
         @Throws(IOException::class)
         fun openServerSocketOnFreePort(minPort: Int): ServerSocket {

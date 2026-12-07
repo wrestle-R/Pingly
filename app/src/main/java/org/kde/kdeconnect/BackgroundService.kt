@@ -53,6 +53,7 @@ class BackgroundService : Service() {
 
     private var screenOnReceiver: KdeConnectBroadcastReceiver? = null
     private var networkCallback: NetworkCallback? = null
+    private var createdInThisStart = false
 
     /** Indicates whether device is connected over wifi / usb / bluetooth / (anything other than cellular) */
     val isConnectedToNonCellularNetwork: LiveData<Boolean>
@@ -143,6 +144,7 @@ class BackgroundService : Service() {
             linkProvider.onStart()
         }
         initialized = true
+        createdInThisStart = true
     }
 
     fun changePersistentNotificationVisibility(visible: Boolean) {
@@ -266,7 +268,9 @@ class BackgroundService : Service() {
                 startForeground(FOREGROUND_NOTIFICATION_ID, createForegroundNotification())
             }
         }
-        if (intent != null && intent.getBooleanExtra("refresh", false)) {
+        val skipInitialRefresh = createdInThisStart
+        createdInThisStart = false
+        if (!skipInitialRefresh && intent != null && intent.getBooleanExtra("refresh", false)) {
             onNetworkChange(null)
         }
         return START_STICKY

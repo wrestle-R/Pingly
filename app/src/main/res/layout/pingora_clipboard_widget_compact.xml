@@ -9,7 +9,7 @@
             android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center_vertical" android:padding="6dp">
             <LinearLayout android:id="@id/clipboard_widget_header" android:layout_width="wrap_content"
-                android:layout_height="wrap_content" android:gravity="center_vertical">
+                android:layout_height="wrap_content" android:gravity="center_vertical" android:layout_marginEnd="8dp">
                 <ImageView android:id="@+id/clipboard_widget_icon" android:layout_width="24dp" android:layout_height="24dp"
                     android:src="@drawable/ic_widget_clipboard" android:contentDescription="Clipboard" android:visibility="gone" />
                 <TextView android:id="@+id/clipboard_widget_title" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -17,10 +17,10 @@
                     android:textSize="14sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end" />
             </LinearLayout>
             <TextView android:id="@id/pingora_widget_send" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="wrap_content" android:minHeight="48dp" android:paddingVertical="4dp" android:layout_marginStart="8dp" android:paddingHorizontal="4dp" android:gravity="center"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:paddingVertical="4dp" android:paddingHorizontal="4dp" android:gravity="center"
                 android:background="@drawable/pingora_widget_button" android:textColor="@color/widget_on_button"
                 android:text="Send clipboard" android:textSize="13sp" android:textStyle="bold"
-                android:maxLines="2" android:includeFontPadding="false" android:ellipsize="end" />
+                android:singleLine="true" android:includeFontPadding="false" android:ellipsize="end" />
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>

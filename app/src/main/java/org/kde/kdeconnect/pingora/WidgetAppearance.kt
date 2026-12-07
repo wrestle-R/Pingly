@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
+import org.kde.kdeconnect_tp.R
 import kotlin.math.roundToInt
 
 internal object WidgetAppearance {
@@ -29,7 +30,7 @@ internal object WidgetAppearance {
         val providers = listOf(
             "Devices" to LaptopWidget(),
             "Clipboard" to ClipboardWidget(),
-            "InstaBox Resume" to ResumeWidget(),
+            context.getString(R.string.pingora_file_send_widget) to FileSendWidget(),
         )
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

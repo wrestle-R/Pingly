@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical">
+
+        <ImageView
+            android:id="@id/widget_surface"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/pingora_widget_surface" />
+
+        <FrameLayout
+            android:id="@id/widget_root"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="6dp">
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/pingora_widget_button">
+
+                <TextView
+                    android:id="@id/pingora_widget_send"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:minHeight="48dp"
+                    android:gravity="center"
+                    android:drawableStart="@drawable/ic_pingly_file_24"
+                    android:drawablePadding="8dp"
+                    android:drawableTint="@color/widget_on_button"
+                    android:importantForAccessibility="no"
+                    android:paddingHorizontal="8dp"
+                    android:text="@string/pingora_file_send_widget"
+                    android:textColor="@color/widget_on_button"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:includeFontPadding="false" />
+            </FrameLayout>
+        </FrameLayout>
+    </FrameLayout>
+</FrameLayout>

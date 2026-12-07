@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -15,21 +15,34 @@ import {
 } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { Action, CheckField, Panel, Message } from "./common";
+import { ClipboardAction, clipboardUnavailable } from "./clipboard-action";
 import {
   defaultPolicy,
+  deviceIdentityLabels,
   errorText,
   invoke,
   type Peer,
   type Policy,
   type FeatureSnapshot,
   usePoll,
+  uniquePeers,
 } from "@/lib/native";
+type DesktopApps = ReturnType<typeof usePoll<[string, string][]>>;
+
 function SharingPeer({
   peer,
+  identity,
+  apps,
+  requestApps,
+  snapshotError,
   snapshot,
   refresh,
 }: {
   peer: Peer;
+  identity?: string;
+  apps: DesktopApps;
+  requestApps: () => void;
+  snapshotError: string;
   snapshot: FeatureSnapshot;
   refresh: () => void;
 }) {
@@ -41,7 +54,10 @@ function SharingPeer({
     [search, setSearch] = useState(""),
     [text, setText] = useState("");
   const guard = useRef(false);
-  const apps = usePoll<[string, string][]>("desktop_apps", {}, 60000);
+  const locked = snapshot.private_hidden && !snapshotError;
+  useEffect(() => {
+    if (locked) setText("");
+  }, [locked]);
   async function save(next: Policy) {
     if (guard.current) return;
     guard.current = true;
@@ -63,113 +79,22 @@ function SharingPeer({
   const remote = snapshot.remote_policies[peer.id],
     battery = snapshot.battery[peer.id],
     listing = snapshot.folders[peer.id];
+  const unavailable = clipboardUnavailable(peer, policy, remote);
   return (
     <Panel
       title={peer.name}
       description={
-        remote
+        (identity ? `ID ${identity} · ` : "") + (!peer.reachable
+          ? "Offline"
+          : remote
           ? `Phone sharing is ${remote.paused ? "paused" : "ready"}.`
-          : "Waiting for the phone’s feature session."
+          : "Waiting for the phone to connect.")
       }
     >
-      <Collapsible className="device-preferences">
-        <CollapsibleTrigger asChild><Button variant="ghost">Device permissions & privacy</Button></CollapsibleTrigger>
-        <CollapsibleContent className="pt-4">
-      <FieldSet>
-        <FieldLegend>Connection permissions</FieldLegend>
-        <FieldGroup className="settings-grid">
-          {[
-            "paused",
-            "show_locked",
-            "notifications",
-            "clipboard",
-            "files",
-            "folders",
-            "battery",
-            "ring",
-            "slumber",
-            "power",
-          ].map((feature) => (
-            <CheckField
-              key={feature}
-              id={`${peer.id}-${feature}`}
-              label={
-                feature === "paused"
-                  ? "Pause sharing"
-                  : feature === "show_locked"
-                    ? "Show private content while locked"
-                    : `Allow ${feature}`
-              }
-              description={
-                feature === "show_locked"
-                  ? "Applies to this laptop only. Leave off for private notifications."
-                  : undefined
-              }
-              checked={
-                feature === "paused"
-                  ? policy.paused
-                  : feature === "show_locked"
-                    ? policy.show_locked
-                    : (policy.enabled[feature] ?? feature === "power")
-              }
-              disabled={busy}
-              onChange={(checked) =>
-                void save({
-                  ...policy,
-                  ...(feature === "paused" || feature === "show_locked"
-                    ? { [feature]: checked }
-                    : { enabled: { ...policy.enabled, [feature]: checked } }),
-                })
-              }
-            />
-          ))}
-        </FieldGroup>
-      </FieldSet>
-        </CollapsibleContent>
-      </Collapsible>
-      <Message>{error}</Message>
-      <Collapsible className="section-divider">
-        <CollapsibleTrigger asChild>
-          <Button variant="outline">
-            Desktop notification apps · {policy.desktop_apps.includes("*") ? "All apps" : `${policy.desktop_apps.length} selected`}
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-4 flex flex-col gap-3">
-          <CheckField id={`${peer.id}-all-apps`} label="Share notifications from all desktop apps"
-            checked={policy.desktop_apps.includes("*")} disabled={busy}
-            onChange={(checked) => void save({ ...policy, desktop_apps: checked ? ["*"] : [] })} />
-          <Input
-            aria-label="Find a desktop app"
-            placeholder="Find an app…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="max-h-64 overflow-auto flex flex-col gap-3">
-            {apps.error && <Message>{apps.error}</Message>}
-            {apps.data
-              ?.filter(([id, name]) =>
-                `${id} ${name}`.toLowerCase().includes(search.toLowerCase()),
-              )
-              .map(([id, name]) => (
-                <CheckField
-                  key={id}
-                  id={`${peer.id}-app-${id}`}
-                  label={name}
-                  checked={policy.desktop_apps.includes("*") || policy.desktop_apps.includes(id)}
-                  disabled={busy || policy.desktop_apps.includes("*")}
-                  onChange={(checked) =>
-                    void save({
-                      ...policy,
-                      desktop_apps: checked
-                        ? [...new Set([...policy.desktop_apps, id])]
-                        : policy.desktop_apps.filter((value) => value !== id),
-                    })
-                  }
-                />
-              ))}
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+      <ClipboardAction peer={peer} unavailable={unavailable} />
+      {!peer.reachable && (
+        <Button variant="outline" className="mt-2" onClick={refresh}>Refresh connection</Button>
+      )}
       <div className="section-divider">
         <p className="mb-3 text-sm text-muted-foreground">
           {battery
@@ -177,13 +102,13 @@ function SharingPeer({
             : "Phone battery unavailable"}
         </p>
         <div className="action-row">
-          <Action action={() => act("battery_request")}>Refresh battery</Action>
-          <Action action={() => act("ring")}>Ring phone · 30 seconds</Action>
-          <Action action={() => act("ring_stop")}>Stop ringing</Action>
-          <Action action={() => invoke("offer_file", { deviceId: peer.id })}>
+          <Action disabled={!peer.reachable} action={() => act("battery_request")}> Refresh battery</Action>
+          <Action disabled={!peer.reachable} action={() => act("ring")}> Ring phone · 30 seconds</Action>
+          <Action disabled={!peer.reachable} action={() => act("ring_stop")}> Stop ringing</Action>
+          <Action disabled={!peer.reachable} action={() => invoke("offer_file", { deviceId: peer.id })}>
             Choose file to send
           </Action>
-          <Action action={() => act("folder_list")}>
+          <Action disabled={!peer.reachable} action={() => act("folder_list")}>
             Browse phone folders
           </Action>
         </div>
@@ -239,7 +164,116 @@ function SharingPeer({
           {listing.next_offset != null && <Action action={() => act("folder_list", {node: listing.node || "", offset: listing.next_offset})}>Next page</Action>}
         </div>
       )}
-      <FieldGroup className="section-divider">
+      <Collapsible className="section-divider device-preferences">
+        <CollapsibleTrigger asChild><Button variant="ghost">Device permissions & privacy</Button></CollapsibleTrigger>
+        <CollapsibleContent className="pt-4">
+      <FieldSet>
+        <FieldLegend>Connection permissions</FieldLegend>
+        <FieldGroup className="settings-grid">
+          {[
+            "paused",
+            "show_locked",
+            "notifications",
+            "clipboard",
+            "files",
+            "folders",
+            "battery",
+            "ring",
+            "slumber",
+            "power",
+          ].map((feature) => (
+            <CheckField
+              key={feature}
+              id={`${peer.id}-${feature}`}
+              label={
+                feature === "paused"
+                  ? "Pause sharing"
+                  : feature === "show_locked"
+                    ? "Show private content while locked"
+                    : `Allow ${feature}`
+              }
+              description={
+                feature === "show_locked"
+                  ? "Applies to this laptop only. Leave off for private notifications."
+                  : undefined
+              }
+              checked={
+                feature === "paused"
+                  ? policy.paused
+                  : feature === "show_locked"
+                    ? policy.show_locked
+                    : (policy.enabled[feature] ?? feature === "power")
+              }
+              disabled={busy}
+              onChange={(checked) =>
+                void save({
+                  ...policy,
+                  ...(feature === "paused" || feature === "show_locked"
+                    ? { [feature]: checked }
+                    : { enabled: { ...policy.enabled, [feature]: checked } }),
+                })
+              }
+            />
+          ))}
+        </FieldGroup>
+      </FieldSet>
+        </CollapsibleContent>
+      </Collapsible>
+      <Message>{error}</Message>
+      <Collapsible className="section-divider" onOpenChange={open => {
+        if (open) requestApps();
+      }}>
+        <CollapsibleTrigger asChild>
+          <Button variant="outline">
+            Desktop notification apps · {policy.desktop_apps.includes("*") ? "All apps" : `${policy.desktop_apps.length} selected`}
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-4 flex flex-col gap-3">
+          <CheckField id={`${peer.id}-all-apps`} label="Share notifications from all desktop apps"
+            checked={policy.desktop_apps.includes("*")} disabled={busy}
+            onChange={(checked) => void save({ ...policy, desktop_apps: checked ? ["*"] : [] })} />
+          <Input
+            aria-label="Find a desktop app"
+            placeholder="Find an app…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="max-h-64 overflow-auto flex flex-col gap-3">
+            {apps.loading && <p role="status" className="text-sm text-muted-foreground">Loading desktop apps…</p>}
+            {apps.error && <Message>{apps.error}</Message>}
+            {apps.data
+              ?.filter(([id, name]) =>
+                `${id} ${name}`.toLowerCase().includes(search.toLowerCase()),
+              )
+              .map(([id, name]) => (
+                <CheckField
+                  key={id}
+                  id={`${peer.id}-app-${id}`}
+                  label={name}
+                  checked={policy.desktop_apps.includes("*") || policy.desktop_apps.includes(id)}
+                  disabled={busy || policy.desktop_apps.includes("*")}
+                  onChange={(checked) =>
+                    void save({
+                      ...policy,
+                      desktop_apps: checked
+                        ? [...new Set([...policy.desktop_apps, id])]
+                        : policy.desktop_apps.filter((value) => value !== id),
+                    })
+                  }
+                />
+              ))}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+      <Collapsible className="section-divider">
+        <CollapsibleTrigger asChild>
+          <Button variant="ghost">Enter text manually</Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-3">
+          {snapshot.private_hidden ? (
+            <Message>{locked ? "Unlock this laptop to enter clipboard text." : "Waiting for clipboard status."}</Message>
+          ) : (
+          <FieldGroup>
         <Field>
           <FieldLabel htmlFor={`clipboard-${peer.id}`}>
             Text to send to the phone clipboard
@@ -252,7 +286,7 @@ function SharingPeer({
           />
         </Field>
         <Action
-          disabled={!text}
+          disabled={!text || Boolean(unavailable)}
           action={async () => {
             await act("clipboard", { text });
             setText("");
@@ -260,43 +294,73 @@ function SharingPeer({
         >
           Send clipboard text
         </Action>
-      </FieldGroup>
+          </FieldGroup>
+          )}
+        </CollapsibleContent>
+      </Collapsible>
     </Panel>
   );
 }
 export function Sharing({
   peers,
   snapshot,
+  loading = false,
+  error = "",
+  connectionError = "",
   refresh,
+  onPairPhone,
+  selectedPhone,
 }: {
   peers: Peer[];
   snapshot: FeatureSnapshot | null;
+  loading?: boolean;
+  error?: string;
+  connectionError?: string;
   refresh: () => void;
+  onPairPhone?: () => void;
+  selectedPhone?: string;
 }) {
+  const [appsRequested, setAppsRequested] = useState(false);
+  const apps = usePoll<[string, string][]>("desktop_apps", {}, null, { enabled: appsRequested });
+  const requestApps = () => {
+    setAppsRequested(true);
+    if (apps.error) apps.refresh();
+  };
+  const paired = uniquePeers(peers).filter(peer => peer.paired);
+  const labels = deviceIdentityLabels(paired);
+  const connected = paired.filter(peer => peer.reachable)
+    .sort((a, b) => Number(b.id === selectedPhone) - Number(a.id === selectedPhone));
+  const offline = paired.filter(peer => !peer.reachable);
+  const renderPeer = (peer: Peer, current: FeatureSnapshot) => (
+    <SharingPeer key={peer.id} peer={peer} identity={labels.get(peer.id)} apps={apps} requestApps={requestApps} snapshotError={error} snapshot={current} refresh={refresh} />
+  );
   return (
     <div className="flex flex-col gap-6">
-      {!snapshot ? (
-        <Message>Sharing is unavailable. Check the connection service.</Message>
+      {error && <Message>{error}</Message>}
+      {connectionError && connectionError !== error && <Message>{connectionError}</Message>}
+      {loading ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading sharing…</p>
+      ) : !snapshot ? (
+        !error && <Message>Sharing is unavailable. Check the connection service.</Message>
       ) : (
         <>
-          {peers
-            .filter((p) => p.paired && (p.reachable || !peers.some(other => other.paired && other.reachable && other.name === p.name)))
-            .map((peer) => (
-              <SharingPeer
-                key={peer.id}
-                peer={peer}
-                snapshot={snapshot}
-                refresh={refresh}
-              />
-            ))}
-          {!peers.some((p) => p.paired) && (
-            <Panel
-              title="Choose what comes across"
-              description="Pair your phone first, then enable the features you want."
-            >
-              <p className="text-muted-foreground">
-                Every connection has its own permissions.
+          {connected.map(peer => renderPeer(peer, snapshot))}
+          {offline.length > 0 && (
+            <Collapsible>
+              <CollapsibleTrigger asChild>
+                <Button variant="outline">Saved offline phones ({offline.length})</Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-3 pt-3">
+                {offline.map(peer => renderPeer(peer, snapshot))}
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          {paired.length === 0 && (
+            <Panel title="No phone paired">
+              <p className="mb-3 text-muted-foreground">
+                Pair your phone to share files and clipboard content.
               </p>
+              {onPairPhone && <Button onClick={onPairPhone}>Pair a phone</Button>}
             </Panel>
           )}
           {(snapshot.clipboard_available || snapshot.links.length > 0) && (

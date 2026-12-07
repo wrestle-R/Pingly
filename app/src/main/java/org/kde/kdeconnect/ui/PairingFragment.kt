@@ -152,7 +152,10 @@ class PairingFragment : BaseFragment<DevicesListBinding>() {
                                 localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
                             }
                         },
-                        onRefresh = { viewModel.onRefresh() }
+                        onRefresh = { viewModel.onRefresh() },
+                        onConnectionHealth = {
+                            (mActivity as? MainActivity)?.openPingoraPage("health")
+                        }
                     )
                 }
             }

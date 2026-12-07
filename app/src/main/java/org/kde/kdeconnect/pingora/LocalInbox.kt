@@ -93,10 +93,30 @@ object LocalInbox {
     @Synchronized fun removed(context:Context,peer:String,source:String,version:String) {
         init(context);items.filter {it.optString("peer")==peer&&it.optString("source")==source&&it.optString("version")==version}.forEach {it.put("active",false);cancelMirror(it)};schedule()
     }
-    @Synchronized fun search(context:Context,query:String):List<JSONObject> {
-        init(context);prune()
-        val locked=context.getSystemService(KeyguardManager::class.java).isDeviceLocked
-        return items.asReversed().filter {(!locked||SharingPolicy.preferences(context).getBoolean("${it.optString("peer")}.show_locked",false))&&(query.isEmpty()||listOf("title","sender","body","app").any {field->it.optString(field).contains(query,ignoreCase=true)})}.map {JSONObject(it.toString())}
+    private fun copyEntry(item: JSONObject): JSONObject {
+        val copy = JSONObject()
+        val keys = item.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            copy.put(key, item.opt(key))
+        }
+        return copy
+    }
+
+    data class SearchResult(val healthy: Boolean, val items: List<JSONObject>, val locked: Boolean)
+
+    @Synchronized fun search(context: Context, query: String): SearchResult {
+        init(context)
+        prune()
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
+        val preferences = SharingPolicy.preferences(context)
+        val matches = items.asReversed().asSequence().filter { item ->
+            val visible = !locked || preferences.getBoolean("${item.optString("peer")}.show_locked", false)
+            visible && (query.isEmpty() || listOf("title", "sender", "body", "app").any { field ->
+                item.optString(field).contains(query, ignoreCase = true)
+            })
+        }.map(::copyEntry).toList()
+        return SearchResult(healthy, matches, locked)
     }
     @Synchronized fun clear(context:Context) {init(context);items.clear();healthy=true;schedule()}
     @Synchronized fun storageHealthy(context:Context):Boolean{init(context);return healthy}

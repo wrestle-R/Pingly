@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import org.kde.kdeconnect.Device
 import org.kde.kdeconnect.DeviceType
 import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.helpers.DeviceHelper
 
 internal const val CLIPBOARD_LAPTOP_KEY = "clipboard_laptop"
 
@@ -100,15 +101,15 @@ class ClipboardSendActivity : AppCompatActivity() {
         val target = clipboardLaptop(this, devices)
         if (intent.action == CHOOSE_LAPTOP || target == null) {
             val peers = devices.filter { it.canBeClipboardLaptop }
-                .withoutOfflineDuplicates()
-                .sortedWith(compareBy({ it.name.lowercase() }, { it.deviceId }))
+                .sortedWith(compareBy({ !it.isReachable }, { it.name.lowercase() }, { it.deviceId }))
             if (peers.isEmpty()) {
                 done("Pair a laptop")
                 return
             }
+            val identityLabels = DeviceHelper.duplicateDeviceLabels(peers.associate { it.deviceId to it.name })
             MaterialAlertDialogBuilder(this).setTitle("Choose your clipboard laptop")
                 .setItems(peers.map { peer ->
-                    val name = if (peers.count { it.name == peer.name } > 1) "${peer.name} (${peer.deviceId.takeLast(6)})" else peer.name
+                    val name = identityLabels[peer.deviceId]?.let { "${peer.name} ($it)" } ?: peer.name
                     "$name · ${peer.connectionLabel}"
                 }.toTypedArray()) { _, index ->
                     val peer = peers[index]

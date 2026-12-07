@@ -6,11 +6,8 @@
 
 package org.kde.kdeconnect.ui
 
-import android.Manifest
 import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
-import android.content.pm.PackageManager.PERMISSION_GRANTED
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Menu
@@ -20,11 +17,8 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.GravityCompat
 import androidx.core.view.WindowInsetsCompat
@@ -60,19 +54,6 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
     private val mNavigationView: NavigationView by lazy { binding.navigationDrawer }
     private var mDrawerLayout: DrawerLayout? = null
 
-    private val upfrontPermissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN && results[Manifest.permission.ACCESS_LOCAL_NETWORK] == true) {
-            BackgroundService.ForceRefreshConnections(this)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && results[Manifest.permission.POST_NOTIFICATIONS] == true) {
-            KdeConnect.getInstance().reloadAllDevicePlugins()
-        }
-        if (results.containsValue(true)) {
-            // If PairingFragment is active, update its permissions header
-            (currentFragment as? PairingFragment)?.updatePermissionsHeader()
-        }
-    }
-
     private lateinit var mNavViewDeviceName: TextView
 
     private var mCurrentDevice: String? = null
@@ -101,7 +82,6 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         DeviceHelper.initializeDeviceId(this)
-        org.kde.kdeconnect.pingora.WidgetPreviews.register(this)
 
         val root = binding.root
         setContentView(root)
@@ -122,6 +102,7 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         val mNavViewDeviceType = mDrawerHeader.findViewById<ImageView>(R.id.device_type)
 
         setSupportActionBar(binding.toolbarLayout.toolbar)
+        AppUpdateNotice(this, binding.toolbarLayout.root)
         mDrawerLayout?.let {
             supportActionBar?.setDisplayHomeAsUpEnabled(true)
             val mDrawerToggle = DrawerToggle(it).apply { syncState() }
@@ -233,27 +214,6 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
                 else -> setContentFragment(PairingFragment())
             }
         }
-
-        val missingPermissions = mutableListOf<String>()
-
-        // Upfront requests for permissions without explanation
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
-            && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) != PERMISSION_GRANTED
-            && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_LOCAL_NETWORK))
-        {
-            missingPermissions.add(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PERMISSION_GRANTED
-            && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS))
-        {
-            missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        // Check savedInstanceState to avoid requesting permissions again if the activity is recreated eg on rotation
-        if (missingPermissions.isNotEmpty() && savedInstanceState == null) {
-            upfrontPermissionsLauncher.launch(missingPermissions.toTypedArray())
-        }
     }
 
     override fun onDestroy() {
@@ -285,10 +245,12 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         mMapMenuToDeviceId.clear()
         val devicesMenu = menu.addSubMenu(R.string.devices)
         var id = MENU_ENTRY_DEVICE_FIRST_ID
-        val devices: Collection<Device> = KdeConnect.getInstance().devices.values
+        val devices = KdeConnect.getInstance().devices.values.filter { it.isPaired }
+        val labels = DeviceHelper.duplicateDeviceLabels(devices.associate { it.deviceId to it.name })
         for (device in devices) {
-            if (device.isReachable && device.isPaired) {
-                val item = devicesMenu.add(Menu.FIRST, id++, 1, if(devices.count {it.name==device.name}>1) "${device.name} · ${device.deviceId.takeLast(6)}" else device.name)
+            if (device.isReachable) {
+                val label = labels[device.deviceId]?.let { "${device.name} · $it" } ?: device.name
+                val item = devicesMenu.add(Menu.FIRST, id++, 1, label)
                 item.icon = device.icon
                 item.isCheckable = true
                 mMapMenuToDeviceId[item] = device.deviceId
@@ -297,9 +259,12 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         val addDeviceItem = devicesMenu.add(Menu.FIRST, MENU_ENTRY_ADD_DEVICE, 1000, R.string.pair_new_device)
         addDeviceItem.setIcon(R.drawable.ic_action_content_add_circle_outline_32dp)
         addDeviceItem.isCheckable = true
-        menu.add(Menu.FIRST,MENU_ENTRY_INBOX,997,"Inbox").isCheckable=true
-        menu.add(Menu.FIRST, MENU_ENTRY_SHARING, 998, "Home").isCheckable = true
-        menu.add(Menu.FIRST, MENU_ENTRY_HEALTH, 999, "Connection health").isCheckable = true
+        menu.add(Menu.FIRST, MENU_ENTRY_INBOX, 997, "Inbox")
+            .setIcon(R.drawable.ic_notification).isCheckable = true
+        menu.add(Menu.FIRST, MENU_ENTRY_SHARING, 998, "Home")
+            .setIcon(R.drawable.ic_home_black_24dp).isCheckable = true
+        menu.add(Menu.FIRST, MENU_ENTRY_HEALTH, 999, R.string.connection_health_title)
+            .setIcon(R.drawable.ic_wifi).isCheckable = true
         val settingsItem = menu.add(Menu.FIRST, MENU_ENTRY_SETTINGS, 1000, R.string.settings)
         settingsItem.setIcon(R.drawable.ic_settings_white_32dp)
         settingsItem.isCheckable = true
@@ -316,8 +281,16 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
 
     override fun onStart() {
         super.onStart()
-        BackgroundService.ForceRefreshConnections(applicationContext)
-        KdeConnect.getInstance().addDeviceListChangedCallback("MainActivity") { runOnUiThread { updateDeviceList() } }
+        val kdeConnect = KdeConnect.getInstance()
+        // PairingFragment triggers its own discovery and service start in onStart().
+        if (supportFragmentManager.findFragmentById(R.id.container) !is PairingFragment) {
+            if (kdeConnect.devices.values.none { it.isPaired && it.isReachable }) {
+                BackgroundService.ForceRefreshConnections(applicationContext)
+            } else if (BackgroundService.instance == null) {
+                BackgroundService.Start(applicationContext)
+            }
+        }
+        kdeConnect.addDeviceListChangedCallback("MainActivity") { runOnUiThread { updateDeviceList() } }
         updateDeviceList()
         onBackPressedDispatcher.addCallback(mainFragmentCallback)
         onBackPressedDispatcher.addCallback(closeDrawerCallback)
@@ -356,6 +329,23 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
     private val currentFragment: Fragment?
         get() = supportFragmentManager.findFragmentById(R.id.container)
 
+    fun syncWorkspaceDestination(destination: Int) {
+        when (destination) {
+            2 -> {
+                mCurrentMenuEntry = MENU_ENTRY_INBOX
+                mNavigationView.setCheckedItem(MENU_ENTRY_INBOX)
+            }
+            3 -> {
+                mCurrentMenuEntry = MENU_ENTRY_SHARING
+                uncheckAllMenuItems(mNavigationView.menu)
+            }
+            else -> {
+                mCurrentMenuEntry = MENU_ENTRY_SHARING
+                mNavigationView.setCheckedItem(MENU_ENTRY_SHARING)
+            }
+        }
+    }
+
     fun openPingoraPage(page: String) {
         val (entry, fragment) = when(page) {
             "inbox" -> MENU_ENTRY_INBOX to WorkspaceFragment().apply {arguments=Bundle().apply {putInt("destination",2)}}
@@ -372,8 +362,8 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         supportActionBar?.title = when(fragment) {
             is WorkspaceFragment -> "Pingly"
             is InboxFragment -> "Inbox"
-            is HealthFragment -> "Connection"
-            is PairingFragment -> "Devices"
+            is HealthFragment -> getString(R.string.connection_health_title)
+            is PairingFragment -> getString(R.string.pairing_title)
             else -> "Pingly"
         }
         supportFragmentManager

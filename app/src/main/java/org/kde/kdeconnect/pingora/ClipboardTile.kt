@@ -5,8 +5,9 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.TileService
-import org.kde.kdeconnect.ui.MainActivity
+import androidx.annotation.RequiresApi
 
+@RequiresApi(Build.VERSION_CODES.N)
 class ClipboardTile:TileService() {
     @Suppress("DEPRECATION")
     override fun onClick() {

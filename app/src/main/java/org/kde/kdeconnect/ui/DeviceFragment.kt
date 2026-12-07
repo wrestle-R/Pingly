@@ -274,9 +274,10 @@ class DeviceFragment : BaseFragment<ActivityDeviceBinding>() {
                         }
 
                         else -> {
+                            val displayedVerification = device.verificationKey.orEmpty()
                             DevicePairingScreen(
                                 pairStatus = device.pairStatus,
-                                verificationKey = device.verificationKey ?: "",
+                                verificationKey = displayedVerification,
                                 pairMessage = pairingErrorMessage,
                                 onRequestPairing = {
                                     viewModel.setPairingErrorMessage(message =null)
@@ -284,7 +285,9 @@ class DeviceFragment : BaseFragment<ActivityDeviceBinding>() {
                                     refreshUI()
                                 },
                                 onAcceptPairing = {
-                                    device.acceptPairing()
+                                    if (!device.acceptPairing(displayedVerification)) {
+                                        viewModel.setPairingErrorMessage(getString(R.string.pairing_review_again))
+                                    }
                                     refreshUI()
                                 },
                                 onRejectPairing = {

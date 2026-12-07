@@ -20,6 +20,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.extensions.setupBottomPadding
 
 /** Local observations only. No permission grants, feature activation or private payloads. */
 class HealthFragment : Fragment() {
@@ -60,7 +61,11 @@ class HealthFragment : Fragment() {
             setPadding(padding, padding, padding, padding)
         }
         content = layout
-        return ScrollView(context).apply { addView(layout) }
+        return ScrollView(context).apply {
+            clipToPadding = false
+            setupBottomPadding()
+            addView(layout)
+        }
     }
 
     override fun onResume() {

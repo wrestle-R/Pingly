@@ -13,6 +13,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import org.json.JSONObject
 import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.helpers.DeviceHelper
+import org.kde.kdeconnect_tp.R
 
 /** Explicit destination choice; receiving an exported share intent never sends by itself. */
 class ShareActivity : AppCompatActivity() {
@@ -29,16 +31,32 @@ class ShareActivity : AppCompatActivity() {
             status.text = "Choose a file shared by another app."
             return
         }
+        val text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val devices = KdeConnect.getInstance().devices.values.filter { it.isPaired }
         if (stream != null && intent.type?.startsWith("image/") == true) {
+            val laptop = clipboardLaptop(this, devices)
+            val bridge = laptop?.getPlugin<BridgePlugin>()
+            val blocked = when {
+                laptop == null -> "Choose a clipboard laptop in Pingly Settings"
+                bridge?.isReady != true -> "Clipboard laptop is offline"
+                !bridge.canSend("clipboard") -> "Clipboard disabled"
+                else -> bridge.clipboardImageSupport.blockedStatus
+            }
             layout.addView(Button(this).apply {
-                text = "Copy image to laptop clipboard"
+                this.text = "Copy image to laptop clipboard"
+                isEnabled = blocked == null
                 setOnClickListener { sendImageToClipboard(stream, status) }
             })
+            if (blocked != null) {
+                status.text = "$blocked. Choose a laptop below to send the image as a file."
+            }
         }
-        val text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        for(device in KdeConnect.getInstance().devices.values.filter {it.isPaired}) {
+        val labels = DeviceHelper.duplicateDeviceLabels(devices.associate { it.deviceId to it.name })
+        for (device in devices) {
             layout.addView(Button(this).apply {
-                this.text=device.name
+                this.text = labels[device.deviceId]?.let {
+                    getString(R.string.device_name_with_identity, device.name, it)
+                } ?: device.name
                 setOnClickListener {
                     val bridge=device.getPlugin<BridgePlugin>()
                     if(bridge==null){status.text="Device offline. Open Pingly on both devices.";return@setOnClickListener}
@@ -60,6 +78,7 @@ class ShareActivity : AppCompatActivity() {
             peer == null -> "Choose a clipboard laptop in Pingly Settings"
             bridge?.isReady != true -> "Clipboard laptop offline"
             !bridge.canSend("clipboard") -> "Clipboard disabled"
+            bridge.clipboardImageSupport.blockedStatus != null -> bridge.clipboardImageSupport.blockedStatus.orEmpty()
             bridge.clipboard.busy -> "Already sending"
             else -> {
                 val source = ClipData.newRawUri("Shared image", image)

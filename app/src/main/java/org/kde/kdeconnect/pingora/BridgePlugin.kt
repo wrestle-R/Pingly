@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import org.kde.kdeconnect.NetworkPacket
+import org.kde.kdeconnect.backends.lan.PairedTailnetRoutes
 import org.kde.kdeconnect.plugins.Plugin
 import org.kde.kdeconnect.plugins.PluginFactory.LoadablePlugin
 import java.security.SecureRandom
@@ -37,12 +38,7 @@ class BridgePlugin : Plugin() {
     )
 
     internal val clipboard by lazy { ClipboardTransfer(context, this) }
-    internal val peerId get() = device.deviceId
-    internal val canResumeInstabox
-        get() = isReady && remotePolicy.optBoolean("instabox_resume")
-            && !remotePolicy.optBoolean("paused", true)
-            && !SharingPolicy.preferences(context).getBoolean("${device.deviceId}.paused", false)
-    internal val canCheckInstabox get() = canResumeInstabox && remotePolicy.optBoolean("instabox_status")
+    internal val clipboardImageSupport get() = ClipboardImageSupport.fromPolicy(remotePolicy)
     val supportsClipboardReceipts get() = remotePolicy.optBoolean("clipboard_receipts")
     val clipboardImageLimit get() = remotePolicy.optInt("clipboard_image_limit", ClipboardTransfer.LEGACY_IMAGE_LIMIT)
         .coerceIn(ClipboardTransfer.LEGACY_IMAGE_LIMIT, ClipboardTransfer.MAX_IMAGE)
@@ -160,7 +156,6 @@ class BridgePlugin : Plugin() {
             remote = token; policyChanged(); return true
         }
         when (kind) {
-            "instabox_resume_result" -> ResumeWidget.result(context, device.deviceId, data)
             "clipboard_receipt" -> clipboard.receive(data)
             "notice_ack" -> PingoraNotificationListener.instance?.acknowledge(device.deviceId,data.optString("source"),data.optString("version"))
             "notice" -> if(allows("notifications"))LocalInbox.receive(context,device.deviceId,data)
@@ -183,7 +178,20 @@ class BridgePlugin : Plugin() {
                 LaptopTelemetry.save(context,device.deviceId,laptopStatus)
                 LaptopWidget.refresh(context)
             }
-            "policy" -> { remotePolicy = data; if(LaptopWidget.hasWidgets(context)) requestLaptopStatus(); LaptopWidget.refresh(context); ClipboardWidget.refresh(context); ResumeWidget.checkIfPresent(context); if(data.optBoolean("paused",true)||data.optJSONObject("enabled")?.optBoolean("files",false)!=true) files.close(); if (canSend("notifications")) PingoraNotificationListener.instance?.sync(this) }
+            "policy" -> {
+                remotePolicy = data
+                if (data.has("tailscale_address")) {
+                    val address = if (data.isNull("tailscale_address")) null else data.optString("tailscale_address")
+                    PairedTailnetRoutes.remember(context, device.deviceId, address)
+                }
+                if (LaptopWidget.hasWidgets(context)) requestLaptopStatus()
+                LaptopWidget.refresh(context)
+                ClipboardWidget.refresh(context)
+                if (data.optBoolean("paused", true) || data.optJSONObject("enabled")?.optBoolean("files") != true) {
+                    files.close()
+                }
+                if (canSend("notifications")) PingoraNotificationListener.instance?.sync(this)
+            }
             "sync" -> { if (canSend("notifications")) PingoraNotificationListener.instance?.sync(this); battery() }
             "battery_request" -> battery()
             "battery" -> if(allows("battery")) {val level=data.optInt("level",-1);if(level in 0..100) laptopBattery="Laptop battery: $level%${if(data.optBoolean("charging")) " · charging" else ""}"}

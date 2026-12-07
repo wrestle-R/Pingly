@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <color name="launcher_background">#3daee9</color>
+    <color name="launcher_background">#20262E</color>
 
     <!-- Whenever possible, don't hardcode colors here and rely on the default ones (eg: from the system or user theme) -->
 
-    <color name="pingora_primary">#087C72</color>
+    <color name="pingora_primary">#4A5868</color>
     <color name="pingora_on_primary">#FFFFFF</color>
-    <color name="pingora_surface">#F5F8F7</color>
-    <color name="pingora_background">#F5F8F7</color>
-    <color name="pingora_widget_text">#172B27</color>
-    <color name="pingora_widget_control">#E5EEEB</color>
+    <color name="pingora_surface">#FFFFFF</color>
+    <color name="pingora_background">#F3F5F7</color>
+    <color name="pingora_widget_text">#20262E</color>
+    <color name="pingora_widget_control">#E6EBF0</color>
+    <color name="pingora_muted">#525F6D</color>
+    <color name="pingora_raised">#DBE2E9</color>
+    <color name="pingora_outline">#647181</color>
+    <color name="pingora_border">#CBD3DB</color>
 </resources>

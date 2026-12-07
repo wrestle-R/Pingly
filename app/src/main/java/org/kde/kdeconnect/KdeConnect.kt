@@ -6,6 +6,7 @@
 package org.kde.kdeconnect
 
 import android.app.Application
+import android.content.res.Configuration
 import android.os.Build
 import android.os.StrictMode
 import android.os.StrictMode.ThreadPolicy
@@ -25,6 +26,8 @@ import org.kde.kdeconnect.helpers.ThreadHelper
 import org.kde.kdeconnect.helpers.TrustedDevices
 import org.kde.kdeconnect.helpers.security.RsaHelper
 import org.kde.kdeconnect.helpers.security.SslHelper
+import org.kde.kdeconnect.pingora.ClipboardWidget
+import org.kde.kdeconnect.pingora.LaptopWidget
 import org.kde.kdeconnect.plugins.Plugin
 import org.kde.kdeconnect.plugins.PluginFactory
 import org.kde.kdeconnect.ui.ThemeUtil
@@ -47,6 +50,7 @@ class KdeConnect : Application() {
     }
 
     val devices: ConcurrentHashMap<String, Device> = ConcurrentHashMap()
+    private val deviceRegistryLock = Any()
 
     private val deviceListChangedCallbacks = ConcurrentHashMap<String, DeviceListChangedCallback>()
 
@@ -92,6 +96,12 @@ class KdeConnect : Application() {
         HandroidLoggerAdapter.DEBUG = BuildConfig.DEBUG
         HandroidLoggerAdapter.ANDROID_API_LEVEL = Build.VERSION.SDK_INT
         HandroidLoggerAdapter.APP_NAME = "KDEConnect"
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ClipboardWidget.refresh(this)
+        LaptopWidget.refresh(this)
     }
 
     override fun onTerminate() {
@@ -185,28 +195,29 @@ class KdeConnect : Application() {
     val connectionListener: ConnectionReceiver = object : ConnectionReceiver {
         @WorkerThread
         override fun onConnectionReceived(link: BaseLink) {
-            var device = devices[link.deviceId]
-            if (device != null) {
-                device.addLink(link)
-            } else {
-                device = Device(this@KdeConnect, link)
-                devices[link.deviceId] = device
-                device.addPairingCallback(devicePairingCallback)
+            synchronized(deviceRegistryLock) {
+                val device = devices[link.deviceId]
+                if (device != null) {
+                    device.addLink(link)
+                } else {
+                    val discovered = Device(this@KdeConnect, link)
+                    discovered.addPairingCallback(devicePairingCallback)
+                    devices[link.deviceId] = discovered
+                }
             }
             onDeviceListChanged()
         }
 
         @WorkerThread
         override fun onConnectionLost(link: BaseLink) {
-            val device = devices[link.deviceId]
-            Log.i("KDE/onConnectionLost", "removeLink, deviceId: ${link.deviceId}")
-            if (device != null) {
-                device.removeLink(link)
-                if (!device.isReachable && !device.isPaired) {
-                    scheduleForDeletion(device)
+            synchronized(deviceRegistryLock) {
+                val device = devices[link.deviceId]
+                if (device != null) {
+                    device.removeLink(link)
+                    if (!device.isReachable && !device.isPaired) {
+                        scheduleForDeletion(device)
+                    }
                 }
-            } else {
-                Log.d("KDE/onConnectionLost", "Removing connection to unknown device")
             }
             onDeviceListChanged()
         }
@@ -237,17 +248,12 @@ class KdeConnect : Application() {
         Log.i("KdeConnect", "Scheduled for deletion: $device, paired: ${device.isPaired}, reachable: ${device.isReachable}")
         ThreadHelper.runOnNewThread {
             try {Thread.sleep(1000)} catch (_: InterruptedException) { }
-            if (device.isReachable) {
-                Log.i("KdeConnect", "Not deleting device since it's reachable again: $device")
-                return@runOnNewThread
+            synchronized(deviceRegistryLock) {
+                if (devices[device.deviceId] === device && !device.isReachable && !device.isPaired) {
+                    device.removePairingCallback(devicePairingCallback)
+                    devices.remove(device.deviceId)
+                }
             }
-            if (device.isPaired) {
-                Log.i("KdeConnect", "Not deleting device since it's still paired: $device")
-                return@runOnNewThread
-            }
-            Log.i("KdeConnect", "Deleting unpaired and unreachable device: $device")
-            device.removePairingCallback(devicePairingCallback)
-            devices.remove(device.deviceId)
         }
     }
 
