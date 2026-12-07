@@ -282,13 +282,13 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
     override fun onStart() {
         super.onStart()
         val kdeConnect = KdeConnect.getInstance()
-        // The pairing screen requests its own scan when it becomes visible.
-        if (supportFragmentManager.findFragmentById(R.id.container) !is PairingFragment &&
-            kdeConnect.devices.values.none { it.isPaired && it.isReachable }
-        ) {
-            BackgroundService.ForceRefreshConnections(applicationContext)
-        } else if (BackgroundService.instance == null) {
-            BackgroundService.Start(applicationContext)
+        // PairingFragment triggers its own discovery and service start in onStart().
+        if (supportFragmentManager.findFragmentById(R.id.container) !is PairingFragment) {
+            if (kdeConnect.devices.values.none { it.isPaired && it.isReachable }) {
+                BackgroundService.ForceRefreshConnections(applicationContext)
+            } else if (BackgroundService.instance == null) {
+                BackgroundService.Start(applicationContext)
+            }
         }
         kdeConnect.addDeviceListChangedCallback("MainActivity") { runOnUiThread { updateDeviceList() } }
         updateDeviceList()
