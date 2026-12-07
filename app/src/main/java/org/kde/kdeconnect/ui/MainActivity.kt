@@ -329,6 +329,23 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
     private val currentFragment: Fragment?
         get() = supportFragmentManager.findFragmentById(R.id.container)
 
+    fun syncWorkspaceDestination(destination: Int) {
+        when (destination) {
+            2 -> {
+                mCurrentMenuEntry = MENU_ENTRY_INBOX
+                mNavigationView.setCheckedItem(MENU_ENTRY_INBOX)
+            }
+            3 -> {
+                mCurrentMenuEntry = MENU_ENTRY_SHARING
+                uncheckAllMenuItems(mNavigationView.menu)
+            }
+            else -> {
+                mCurrentMenuEntry = MENU_ENTRY_SHARING
+                mNavigationView.setCheckedItem(MENU_ENTRY_SHARING)
+            }
+        }
+    }
+
     fun openPingoraPage(page: String) {
         val (entry, fragment) = when(page) {
             "inbox" -> MENU_ENTRY_INBOX to WorkspaceFragment().apply {arguments=Bundle().apply {putInt("destination",2)}}
@@ -345,7 +362,7 @@ class MainActivity : AppCompatActivity(), OnSharedPreferenceChangeListener {
         supportActionBar?.title = when(fragment) {
             is WorkspaceFragment -> "Pingly"
             is InboxFragment -> "Inbox"
-            is HealthFragment -> "Connection"
+            is HealthFragment -> getString(R.string.connection_health_title)
             is PairingFragment -> getString(R.string.pairing_title)
             else -> "Pingly"
         }

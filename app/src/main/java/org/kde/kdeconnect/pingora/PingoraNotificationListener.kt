@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import org.kde.kdeconnect.KdeConnect
 import java.security.MessageDigest
@@ -35,16 +36,19 @@ class PingoraNotificationListener : NotificationListenerService() {
 
     private fun allowed(sbn: StatusBarNotification): Boolean = sbn.packageName != packageName && sbn.packageName in SharingPolicy.apps(this) && sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
 
-    @Suppress("DEPRECATION")
     private fun record(sbn: StatusBarNotification): JSONObject? {
         if (!allowed(sbn)) return null
         val n = sbn.notification
         val extras = n.extras ?: Bundle.EMPTY
-        val messages = if(Build.VERSION.SDK_INT >= 24) Notification.MessagingStyle.Message.getMessagesFromBundleArray(extras.getParcelableArray(Notification.EXTRA_MESSAGES)) else emptyList()
+        val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        val messages = messagingStyle?.messages.orEmpty()
         val message = messages.lastOrNull()
-        val sender = if (Build.VERSION.SDK_INT >= 28) message?.senderPerson?.name?.toString() else message?.sender?.toString()
-        val title = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val body = message?.text?.toString() ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val conversationTitle = messagingStyle?.conversationTitle?.toString()
+            ?: extras.getCharSequence(NotificationCompat.EXTRA_CONVERSATION_TITLE)?.toString()
+        val title = conversationTitle ?: extras.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString().orEmpty()
+        val body = message?.text?.toString()
+            ?: extras.getCharSequence(NotificationCompat.EXTRA_BIG_TEXT)?.toString()
+            ?: extras.getCharSequence(NotificationCompat.EXTRA_TEXT)?.toString().orEmpty()
         if (body.isEmpty() && title.isEmpty()) return null
         val actions = n.actions.orEmpty()
         val reply = actions.any { action -> action.remoteInputs?.any { it.allowFreeFormInput } == true && action.actionIntent != null }
@@ -52,11 +56,11 @@ class PingoraNotificationListener : NotificationListenerService() {
         val item=NotificationNormalizer.normalize(NotificationFields(
             app=sbn.packageName,source=sbn.key,posted=sbn.postTime,
             shortcut=if(Build.VERSION.SDK_INT>=26)n.shortcutId else null,
-            conversationTitle=extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
-            title=extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
-            text=extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
-            bigText=extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-            messages=messages.map {MessageFields(if(Build.VERSION.SDK_INT>=28)it.senderPerson?.name?.toString().orEmpty() else it.sender?.toString().orEmpty(),it.text?.toString().orEmpty())},
+            conversationTitle=conversationTitle,
+            title=extras.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString().orEmpty(),
+            text=extras.getCharSequence(NotificationCompat.EXTRA_TEXT)?.toString().orEmpty(),
+            bigText=extras.getCharSequence(NotificationCompat.EXTRA_BIG_TEXT)?.toString(),
+            messages=messages.map {MessageFields(it.person?.name?.toString().orEmpty(),it.text?.toString().orEmpty())},
             reply=reply,read=read
         ),SharingPolicy.apps(this),packageName) ?: return null
         return JSONObject().put("peer", "").put("source",item.source).put("version",item.version)

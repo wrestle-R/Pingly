@@ -43,6 +43,7 @@ class WorkspaceFragment : Fragment() {
     override fun onViewCreated(view: View, state: Bundle?) { show(destination) }
     private fun show(id: Int) {
         destination = id
+        (activity as? MainActivity)?.syncWorkspaceDestination(id)
         val tag = "destination-$id"
         val transaction = childFragmentManager.beginTransaction()
         val existing = childFragmentManager.findFragmentByTag(tag)

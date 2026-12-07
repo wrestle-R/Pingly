@@ -140,10 +140,14 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
 fn local_socket_reachable(path: impl AsRef<Path>) -> bool {
     SockAddr::unix(path)
         .and_then(|addr| {
-            Socket::new(Domain::UNIX, Type::STREAM, None)?
-                .connect_timeout(&addr, Duration::from_millis(100))
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+            socket.connect_timeout(&addr, Duration::from_millis(100))?;
+            if let Some(err) = socket.take_error()? {
+                return Err(err);
+            }
+            socket.peer_addr().map(|_| true)
         })
-        .is_ok()
+        .unwrap_or(false)
 }
 
 fn clipboard_image_writer() -> Option<&'static str> {

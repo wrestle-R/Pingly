@@ -93,10 +93,20 @@ object LocalInbox {
     @Synchronized fun removed(context:Context,peer:String,source:String,version:String) {
         init(context);items.filter {it.optString("peer")==peer&&it.optString("source")==source&&it.optString("version")==version}.forEach {it.put("active",false);cancelMirror(it)};schedule()
     }
+    private fun copyEntry(item: JSONObject): JSONObject {
+        val copy = JSONObject()
+        val keys = item.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            copy.put(key, item.opt(key))
+        }
+        return copy
+    }
+
     @Synchronized fun search(context:Context,query:String):List<JSONObject> {
         init(context);prune()
         val locked=context.getSystemService(KeyguardManager::class.java).isDeviceLocked
-        return items.asReversed().filter {(!locked||SharingPolicy.preferences(context).getBoolean("${it.optString("peer")}.show_locked",false))&&(query.isEmpty()||listOf("title","sender","body","app").any {field->it.optString(field).contains(query,ignoreCase=true)})}.map {JSONObject(it.toString())}
+        return items.asReversed().filter {(!locked||SharingPolicy.preferences(context).getBoolean("${it.optString("peer")}.show_locked",false))&&(query.isEmpty()||listOf("title","sender","body","app").any {field->it.optString(field).contains(query,ignoreCase=true)})}.map {copyEntry(it)}
     }
     @Synchronized fun clear(context:Context) {init(context);items.clear();healthy=true;schedule()}
     @Synchronized fun storageHealthy(context:Context):Boolean{init(context);return healthy}

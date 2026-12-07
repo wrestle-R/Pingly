@@ -181,7 +181,7 @@ class FileTransfers(private val context: Context, private val bridge: BridgePlug
                         } catch (_: IllegalArgumentException) { }
                     }
                 } else {
-                val documentId=if(DocumentsContract.isTreeUri(parent.uri)&&parent.uri.pathSegments.size==2) DocumentsContract.getTreeDocumentId(parent.uri) else DocumentsContract.getDocumentId(parent.uri)
+                val documentId=if(androidx.core.provider.DocumentsContractCompat.isTreeUri(parent.uri)&&parent.uri.pathSegments.size==2) DocumentsContract.getTreeDocumentId(parent.uri) else DocumentsContract.getDocumentId(parent.uri)
                 val childUri=DocumentsContract.buildChildDocumentsUriUsingTree(parent.uri,documentId)
                 context.contentResolver.query(childUri,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE,DocumentsContract.Document.COLUMN_SIZE),null,null,null)?.use {cursor->
                     cursor.moveToPosition(offset-1)
