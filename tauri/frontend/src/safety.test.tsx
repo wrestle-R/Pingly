@@ -113,9 +113,11 @@ describe("native frontend safety boundaries", () => {
           ? snapshot
           : command === "owns_lan"
             ? false
-            : { native_service: false },
+            : false,
     );
     render(<App />);
+    expect(await screen.findByText("No devices found")).toBeTruthy();
+    expect(native).not.toHaveBeenCalledWith("feature_snapshot", expect.anything());
     await user.click(screen.getByRole("button", { name: "Appearance" }));
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(screen.queryByRole("menu")).toBeNull();
@@ -123,6 +125,18 @@ describe("native frontend safety boundaries", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Files & clipboard" }),
     ).toBeTruthy();
+  });
+  it("keeps the paired device visible if the service status check fails", async () => {
+    native.mockImplementation(async command => {
+      if (command === "device_list") return [phone];
+      if (command === "lan_running") throw "Could not read connection health";
+      if (command === "feature_snapshot") return snapshot;
+      return false;
+    });
+    render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not read connection health");
+    expect(screen.getByRole("button", { name: "Test phone" })).toBeTruthy();
+    expect(screen.getByText("1 device connected")).toBeTruthy();
   });
   it("keeps the connected workspace and opens sharing for the selected identity", async () => {
     const user = userEvent.setup();
@@ -132,7 +146,7 @@ describe("native frontend safety boundaries", () => {
         : command === "feature_snapshot" ? snapshot
           : command === "owns_lan" ? false
             : command === "desktop_apps" ? []
-              : { native_service: true },
+              : true,
     );
     const view = render(<App />);
     await user.click(await screen.findByRole("button", { name: "Test phone (-phone)" }));
@@ -150,7 +164,7 @@ describe("native frontend safety boundaries", () => {
       command === "device_list" ? [phone, phone]
         : command === "feature_snapshot" ? { ...snapshot, remote_policies: { one: remote } }
           : command === "owns_lan" ? false
-            : { native_service: true },
+            : true,
     );
     render(<App />);
     const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send clipboard" });
@@ -193,7 +207,7 @@ describe("native frontend safety boundaries", () => {
     const view = render(
       <Devices
         peers={[pending]}
-        health={null}
+        lanRunning={null}
         owned={false}
         error=""
         refresh={refresh}
@@ -211,7 +225,7 @@ describe("native frontend safety boundaries", () => {
     view.rerender(
       <Devices
         peers={[{ ...pending, verification: "synthetic-two" }]}
-        health={null}
+        lanRunning={null}
         owned={false}
         error=""
         refresh={refresh}
@@ -303,7 +317,7 @@ describe("native frontend safety boundaries", () => {
         case "device_list":
           if (!peerListAvailable) throw "Could not check devices";
           return [phone];
-        case "health": return { native_service: true };
+        case "lan_running": return true;
         case "desktop_apps": return [["synthetic", "Synthetic app"]];
         case "feature_snapshot":
           if (!result) throw "Storage busy";
@@ -333,7 +347,7 @@ describe("native frontend safety boundaries", () => {
     expect(screen.getByText("Storage busy")).toBeTruthy();
     expect(screen.queryByText("https://example.test/private")).toBeNull();
     expect(draft()).toBeNull();
-    expect(native.mock.calls.some(([command]) => command === "health" || command === "owns_lan")).toBe(false);
+    expect(native.mock.calls.some(([command]) => command === "lan_running" || command === "owns_lan")).toBe(false);
 
     result = sharingSnapshot;
     peerListAvailable = true;

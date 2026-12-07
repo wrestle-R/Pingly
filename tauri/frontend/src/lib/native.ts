@@ -61,19 +61,6 @@ export interface FeatureSnapshot {
   >;
   links: [string, string][];
 }
-export interface Health {
-  paired: boolean;
-  native_service: boolean;
-  transport: string;
-  notifications: string;
-  slumber: {
-    available: boolean;
-    active: boolean;
-    secure: boolean;
-    lid_ready: boolean;
-    lid_action: string;
-  };
-}
 export interface Calls {
   available: boolean;
   private_hidden: boolean;

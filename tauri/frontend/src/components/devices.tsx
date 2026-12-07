@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Action, CheckField, Confirm, Panel, Message } from "./common";
 import { ClipboardAction, clipboardUnavailable } from "./clipboard-action";
-import { defaultPolicy, deviceIdentityLabels, invoke, uniquePeers, type FeatureSnapshot, type Peer, type Health } from "@/lib/native";
+import { defaultPolicy, deviceIdentityLabels, invoke, uniquePeers, type FeatureSnapshot, type Peer } from "@/lib/native";
 function Device({ peer, identity, refresh, onOpenSharing, snapshot }: {
   peer: Peer;
   identity?: string;
@@ -134,8 +134,9 @@ function Device({ peer, identity, refresh, onOpenSharing, snapshot }: {
 }
 export function Devices({
   peers,
-  health,
-  healthLoading = false,
+  lanRunning,
+  peersLoading = false,
+  lanLoading = false,
   owned,
   error,
   refresh,
@@ -143,8 +144,9 @@ export function Devices({
   snapshot,
 }: {
   peers: Peer[] | null;
-  health: Health | null;
-  healthLoading?: boolean;
+  lanRunning: boolean | null;
+  peersLoading?: boolean;
+  lanLoading?: boolean;
   owned: boolean;
   error: string;
   refresh: () => void;
@@ -155,14 +157,13 @@ export function Devices({
   const labels = deviceIdentityLabels(list);
   const primary = list.filter(p => !p.paired || p.reachable);
   const saved = list.filter(p => p.paired && !p.reachable);
-  const serviceRunning = owned || health?.native_service;
+  const serviceRunning = owned || lanRunning === true;
   return (
     <Panel title={list.length ? "Your devices" : "Pair your phone"}>
-      {error ? (
-        <Message>{error}</Message>
-      ) : !peers ? (
+      {error && <Message>{error}</Message>}
+      {peersLoading ? (
         <Skeleton className="h-28 w-full" />
-      ) : !primary.length ? (
+      ) : peers && !primary.length ? (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -197,12 +198,12 @@ export function Devices({
         <span className="text-sm text-muted-foreground">
           {serviceRunning
             ? "Connection service running"
-            : health
+            : lanRunning === false
               ? "Connection service stopped"
-              : healthLoading ? "Checking connection service…" : "Connection service status unavailable"}
+              : lanLoading ? "Checking connection service…" : "Connection service status unavailable"}
         </span>
         <div className="action-row">
-          {!serviceRunning && !healthLoading && (
+          {!serviceRunning && !lanLoading && (
             <Action action={() => invoke("start_lan")} variant="default" done={refresh}>
               Start connection service
             </Action>

@@ -45,7 +45,6 @@ import {
   uniquePeers,
   type Peer,
   type FeatureSnapshot,
-  type Health,
 } from "@/lib/native";
 const pages = [
   {
@@ -156,17 +155,17 @@ function Workspace() {
   }, [query]);
   const overview = page === "overview";
   const searching = page === "inbox" && settledQuery !== query;
-  const peers = usePoll<Peer[]>("device_list", {}, 3000, { onError: retainPairedDevices }),
-    health = usePoll<Health>("health", {}, 3000, { enabled: overview }),
-    owned = usePoll<boolean>("owns_lan", {}, 3000, { enabled: overview }),
-    features = usePoll<FeatureSnapshot>(
-      "feature_snapshot", { query: page === "inbox" ? settledQuery : null }, 2000,
-      { enabled: overview || page === "sharing" || page === "inbox", onError: hidePrivateSnapshot },
-    );
+  const peers = usePoll<Peer[]>("device_list", {}, 3000, { onError: retainPairedDevices });
   const selected = pages.find((p) => p.id === page)!;
   const list = uniquePeers(peers.data || []);
   const connectedPeers = peers.error ? [] : list.filter((peer) => peer.paired && peer.reachable);
   const connected = connectedPeers.length;
+  const lan = usePoll<boolean>("lan_running", {}, 3000, { enabled: overview });
+  const owned = usePoll<boolean>("owns_lan", {}, 3000, { enabled: overview });
+  const features = usePoll<FeatureSnapshot>(
+    "feature_snapshot", { query: page === "inbox" ? settledQuery : null }, 2000,
+    { enabled: (overview && connected > 0) || page === "sharing" || page === "inbox", onError: hidePrivateSnapshot },
+  );
   const identityLabels = deviceIdentityLabels(list.filter((peer) => peer.paired));
   const navigate = (destination: string) => {
     setPage(destination);
@@ -181,7 +180,7 @@ function Workspace() {
   };
   const refresh = () => {
     peers.refresh();
-    health.refresh();
+    lan.refresh();
     owned.refresh();
     features.refresh();
   };
@@ -265,10 +264,11 @@ function Workspace() {
             <>
               <Devices
                 peers={peers.data}
-                health={health.data}
+                lanRunning={lan.data}
                 owned={!!owned.data}
-                error={peers.error || health.error}
-                healthLoading={health.loading}
+                error={peers.error || lan.error}
+                peersLoading={peers.loading}
+                lanLoading={lan.loading}
                 refresh={refresh}
                 onOpenSharing={openSharing}
                 snapshot={features.data}

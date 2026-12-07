@@ -126,8 +126,8 @@ fn read_health() -> Health {
 }
 
 #[tauri::command]
-async fn health() -> Result<Health, String> {
-    tauri::async_runtime::spawn_blocking(read_health)
+async fn lan_running() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| service::paired_count().is_some())
         .await
         .map_err(|_| "Could not read connection health".into())
 }
@@ -442,7 +442,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            health,
+            lan_running,
             quit_app,
             device_list,
             pairing,
