@@ -153,6 +153,7 @@ class PairingFragment : BaseFragment<DevicesListBinding>() {
                             }
                         },
                         onRefresh = { viewModel.onRefresh() },
+                        onTailscaleSetup = { showTailnetSetup(::updateDeviceList) },
                         onConnectionHealth = {
                             (mActivity as? MainActivity)?.openPingoraPage("health")
                         }

@@ -61,7 +61,8 @@ fun PairingScreen(
     onNotificationSettingsClick: () -> Unit = {},
     onLocalNetworkPermissionClick: () -> Unit = {},
     onRefresh: () -> Unit = {},
-    onConnectionHealth: () -> Unit = {}
+    onConnectionHealth: () -> Unit = {},
+    onTailscaleSetup: () -> Unit = {}
 ) {
     val lazyListState = rememberLazyListState()
     val pullRefreshState = rememberPullToRefreshState()
@@ -75,7 +76,8 @@ fun PairingScreen(
         onNotificationSettingsClick = onNotificationSettingsClick,
         onLocalNetworkPermissionClick = onLocalNetworkPermissionClick,
         onRefresh = onRefresh,
-        onConnectionHealth = onConnectionHealth
+        onConnectionHealth = onConnectionHealth,
+        onTailscaleSetup = onTailscaleSetup
     )
 }
 
@@ -89,7 +91,8 @@ private fun PairingScreenContent(
     onNotificationSettingsClick: () -> Unit,
     onLocalNetworkPermissionClick: () -> Unit,
     onRefresh: () -> Unit = {},
-    onConnectionHealth: () -> Unit = {}
+    onConnectionHealth: () -> Unit = {},
+    onTailscaleSetup: () -> Unit = {}
 ) {
     var showSaved by rememberSaveable { mutableStateOf(false) }
     val empty = uiState.connected.isEmpty() && uiState.available.isEmpty()
@@ -131,10 +134,19 @@ private fun PairingScreenContent(
                                     Text(stringResource(R.string.pairing_allow_network))
                                 }
                             }
+                            TextButton(onClick = onTailscaleSetup) {
+                                Text(stringResource(R.string.pingly_tailnet_title))
+                            }
                             TextButton(onClick = onConnectionHealth) {
                                 Text(stringResource(R.string.connection_health_title))
                             }
                         }
+                    }
+                }
+            } else {
+                item(key = "tailscale") {
+                    TextButton(onClick = onTailscaleSetup) {
+                        Text(stringResource(R.string.pingly_tailnet_title))
                     }
                 }
             }
