@@ -245,7 +245,7 @@ class Device : PacketReceiver {
                 assert(device == this@Device)
                 Log.i("Device", "unpaired, removing from trusted devices list")
                 TrustedDevices.removeTrustedDevice(context, deviceInfo.id)
-                org.kde.kdeconnect.pingora.EmbeddedTailnet.forgetPeer(context, deviceInfo.id)
+                org.kde.kdeconnect.pingora.EmbeddedTailnet.pairingFinished(context, deviceInfo.id, approved = false)
 
                 notifyPluginsOfDeviceUnpaired(context, deviceInfo.id)
 
