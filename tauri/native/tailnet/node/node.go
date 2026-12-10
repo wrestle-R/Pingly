@@ -89,6 +89,16 @@ func (n *Node) Configured() (bool, error) {
 	return status.Configured, err
 }
 
+func (n *Node) NetworkChanged() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.server != nil {
+		if monitor, ok := n.server.Sys().NetMon.GetOK(); ok {
+			monitor.InjectEvent()
+		}
+	}
+}
+
 func (n *Node) Status(ctx context.Context) (Status, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

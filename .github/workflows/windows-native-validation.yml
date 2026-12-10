@@ -25,9 +25,10 @@ jobs:
       - name: Provision Qt and KDE Frameworks dependencies
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $craftRevision = 'a840d26acd5f55a1577e98804137c04eadb65b4d'
-          $checkout = Join-Path $env:RUNNER_TEMP 'craft-source'
-          $root = Join-Path $env:RUNNER_TEMP 'craft'
+          $checkout = "$($env:SystemDrive)/pingly-craft-source"
+          $root = "$($env:SystemDrive)/pingly-craft"
           git init $checkout
           git -C $checkout fetch --depth 1 https://github.com/KDE/craft.git $craftRevision
           git -C $checkout checkout --detach FETCH_HEAD
@@ -37,7 +38,8 @@ jobs:
       - name: Build Pingly's pinned native service
         shell: pwsh
         run: |
-          $root = Join-Path $env:RUNNER_TEMP 'craft'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = "$($env:SystemDrive)/pingly-craft"
           & "$root/craft/craftenv.ps1"
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $studio = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath

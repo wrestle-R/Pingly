@@ -90,6 +90,12 @@ internal object EmbeddedTailnet {
         }
     }
 
+    fun networkChanged() {
+        scope.launch {
+            mutex.withLock { node?.networkChanged() }
+        }
+    }
+
     fun stop(context: Context, userRequested: Boolean = false) {
         val app = context.applicationContext
         scope.launch {

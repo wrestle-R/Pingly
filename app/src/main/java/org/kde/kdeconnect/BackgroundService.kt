@@ -81,6 +81,7 @@ class BackgroundService : Service() {
             return
         }
         Log.d(TAG, "onNetworkChange")
+        EmbeddedTailnet.networkChanged()
         for (linkProvider in linkProviders) {
             linkProvider.onNetworkChange(network)
         }

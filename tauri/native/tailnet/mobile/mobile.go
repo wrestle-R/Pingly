@@ -39,6 +39,8 @@ func Open(dir, name string) (*Node, error) {
 
 func (n *Node) Configured() (bool, error) { return n.node.Configured() }
 
+func (n *Node) NetworkChanged() { n.node.NetworkChanged() }
+
 func (n *Node) Connect(setupCode string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
