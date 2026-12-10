@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--target", default="android")
+    parser.add_argument("--emulator-fixture", action="store_true")
     args = parser.parse_args()
 
     ndk = args.sdk.resolve() / "ndk" / NDK_VERSION
@@ -30,9 +31,12 @@ def main():
     env["ANDROID_HOME"] = str(args.sdk.resolve())
     env["ANDROID_NDK_HOME"] = str(ndk)
     env["CGO_LDFLAGS"] = "-Wl,-z,max-page-size=16384"
+    linker_flags = "-s -w"
+    if args.emulator_fixture:
+        linker_flags += " -X github.com/wrestle-R/Pingly/tailnet/node.controlURL=http://127.0.0.1:39444"
     subprocess.run(
         ["go", "tool", "gomobile", "bind", "-target=" + args.target, "-androidapi=23", "-tags=ts_omit_logtail",
-         "-trimpath", "-ldflags=-s -w", "-javapkg=org.kde.kdeconnect.tailnet", "-o", str(output), "./mobile"],
+         "-trimpath", "-ldflags=" + linker_flags, "-javapkg=org.kde.kdeconnect.tailnet", "-o", str(output), "./mobile"],
         cwd=ROOT, env=env, check=True,
     )
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Check fresh in-app setup using the APK built by the validation job."""
 
+import argparse
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
-import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
@@ -12,6 +15,7 @@ import xml.etree.ElementTree as ET
 PACKAGE = "io.github.wrestle_r.pingora.debug"
 ACTIVITY = "org.kde.kdeconnect.ui.MainActivity"
 DUMP = "/sdcard/pingly-qa-window.xml"
+CONNECTED = "Pingly has joined your tailnet. Enter a pairing invite to find a new computer."
 
 
 def adb(*args):
@@ -40,21 +44,81 @@ def tap(node):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def main():
-    apk, = Path(sys.argv[1]).rglob("*.apk")
-    if adb("shell", "pm", "path", "com.tailscale.ipn").strip():
-        raise RuntimeError("Expected an emulator without the Tailscale client")
-    adb("install", "-g", str(apk))
+def start():
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{ACTIVITY}")
     if "Status: ok" not in launch:
         raise RuntimeError("Pingly did not launch")
+
+
+def submit_code(code):
     tap(find_node(text="Tailscale setup"))
     tap(find_node(widget="android.widget.EditText"))
-    adb("shell", "input", "text", "invalid-pingly-qa-code")
+    adb("shell", "input", "text", code)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    tap(find_node(text="Connect"))
+    tap(find_node(text="Connect", widget="android.widget.Button"))
+
+
+def verify_invalid_code(apk):
+    adb("install", "-g", str(apk))
+    start()
+    submit_code("invalid-pingly-qa-code")
     find_node(text="Could not connect. Try again, or ask for a new setup code.")
     print("Fresh APK opened Pingly's Tailscale setup and rejected an invalid code inside Pingly.")
+
+
+def verify_enrollment(apk, fixture):
+    adb("install", "-r", "-g", str(apk))
+    with tempfile.TemporaryDirectory(prefix="pingly-android-fixture-") as directory:
+        env = {**os.environ, "PINGLY_ANDROID_FIXTURE_DIR": directory}
+        ready = Path(directory) / "ready.json"
+        with subprocess.Popen(
+            [str(fixture.resolve()), "-test.run=^TestAndroidEnrollmentFixture$", "-test.timeout=4m"],
+            env=env, stdin=subprocess.PIPE,
+        ) as control:
+            ports = []
+            try:
+                deadline = time.monotonic() + 15
+                while not ready.is_file():
+                    if control.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("The isolated Tailscale and enrollment fixture did not start")
+                    time.sleep(0.25)
+                config = json.loads(ready.read_text())
+                for port in config["ports"]:
+                    adb("reverse", f"tcp:{port}", f"tcp:{port}")
+                    ports.append(port)
+                start()
+                submit_code(config["code"])
+                find_node(text=CONNECTED)
+                adb("shell", "am", "force-stop", PACKAGE)
+                start()
+                tap(find_node(text="Tailscale setup"))
+                find_node(text=CONNECTED)
+                control.communicate(b"1", timeout=15)
+                if control.returncode:
+                    raise RuntimeError("The fixture did not observe exactly one enrollment")
+            finally:
+                if control.poll() is None:
+                    control.terminate()
+                for port in ports:
+                    adb("reverse", "--remove", f"tcp:{port}")
+    print("Pingly enrolled and reconnected after a process restart, using only one auth key.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk_directory", type=Path)
+    parser.add_argument("--fixture-apk-directory", type=Path)
+    parser.add_argument("--fixture", type=Path)
+    args = parser.parse_args()
+    if bool(args.fixture_apk_directory) != bool(args.fixture):
+        parser.error("the fixture binary and its APK directory must be provided together")
+    if adb("shell", "pm", "path", "com.tailscale.ipn").strip():
+        raise RuntimeError("Expected an emulator without the Tailscale client")
+    apk, = args.apk_directory.rglob("*.apk")
+    verify_invalid_code(apk)
+    if args.fixture:
+        fixture_apk, = args.fixture_apk_directory.rglob("*.apk")
+        verify_enrollment(fixture_apk, args.fixture)
 
 
 if __name__ == "__main__":

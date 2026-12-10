@@ -56,10 +56,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Upload debug APK for emulator testing
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-debug-for-emulator
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build debug APK for isolated enrollment
+        id: fixture-build
+        if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
+        working-directory: app
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3072m \
+            -PpinglyEmulatorFixture=true assembleDebug
+      - name: Upload isolated enrollment APK
+        if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' && steps.fixture-build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-fixture-for-emulator
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
@@ -77,6 +93,17 @@ jobs:
         with:
           name: android-debug-for-emulator
           path: ${{ runner.temp }}/pingly-candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-fixture-for-emulator
+          path: ${{ runner.temp }}/pingly-fixture
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - name: Build isolated Tailscale and enrollment servers
+        working-directory: tauri/native/tailnet
+        run: go test -c -mod=readonly -tags ts_omit_logtail -o "$RUNNER_TEMP/pingly-android-fixture" ./node
       - name: Enable emulator acceleration
         run: |
           sudo chown "$USER":kvm /dev/kvm
@@ -88,4 +115,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 docs/releases/tools/test-android-tailnet.py "$RUNNER_TEMP/pingly-candidate"
+          script: >-
+            python3 docs/releases/tools/test-android-tailnet.py "$RUNNER_TEMP/pingly-candidate"
+            --fixture-apk-directory "$RUNNER_TEMP/pingly-fixture"
+            --fixture "$RUNNER_TEMP/pingly-android-fixture"

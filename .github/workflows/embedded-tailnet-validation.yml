@@ -35,8 +35,15 @@ jobs:
           cache-dependency-path: tauri/native/tailnet/go.sum
       - name: Test enrollment, persisted identity and peer transport with an isolated control server
         working-directory: tauri/native/tailnet
-        run: go test -mod=readonly -race -count=1 -tags ts_omit_logtail ./...
+        run: |
+          args=()
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The upstream WNDPROC converts Windows-owned callback data from LPARAM.
+            args+=("-gcflags=tailscale.com/ipn/desktop=-d=checkptr=0")
+          fi
+          go test -mod=readonly -race -count=1 -tags ts_omit_logtail "${args[@]}" ./...
       - name: Build and exercise the packaged helper command
+        if: ${{ !cancelled() }}
         working-directory: tauri/native/tailnet
         run: |
           helper="$RUNNER_TEMP/pingly-tailnet$(go env GOEXE)"

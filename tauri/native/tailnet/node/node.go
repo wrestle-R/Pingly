@@ -22,6 +22,7 @@ var (
 	stateBucket = []byte("tailnet")
 	stateKey    = []byte("enrollment")
 	hostname    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	controlURL  = ipn.DefaultControlURL
 )
 
 type connectError struct{ cause error }
@@ -76,7 +77,7 @@ func Open(dir, name string) (*Node, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Node{db: db, dir: dir, name: name, control: ipn.DefaultControlURL}, nil
+	return &Node{db: db, dir: dir, name: name, control: controlURL}, nil
 }
 
 func (n *Node) Configured() (bool, error) {
