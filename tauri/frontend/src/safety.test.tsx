@@ -6,6 +6,7 @@ import { Inbox } from "./components/inbox";
 import { Sharing } from "./components/sharing";
 import App from "./App";
 import { Settings } from "./components/settings";
+import { TailnetSetup } from "./components/tailnet-setup";
 import {
   invoke,
   uniquePeers,
@@ -41,6 +42,43 @@ beforeEach(() => {
   native.mockResolvedValue([]);
 });
 describe("native frontend safety boundaries", () => {
+  it("retries setup, copies an invite and disconnects inside Pingly", async () => {
+    const user = userEvent.setup();
+    const fresh = { configured: false, connected: false, can_invite: false };
+    const joined = { configured: true, connected: true, can_invite: true };
+    native
+      .mockResolvedValueOnce({ status: fresh })
+      .mockResolvedValueOnce({ status: fresh, error: "The setup code expired." })
+      .mockResolvedValueOnce({ status: joined })
+      .mockResolvedValueOnce({ status: joined, invite: "test-pairing-invite" })
+      .mockResolvedValueOnce({ status: { ...fresh, configured: true } });
+    render(<TailnetSetup />);
+
+    const field = screen.getByLabelText("Pingly setup code") as HTMLInputElement;
+    expect(field.type).toBe("password");
+    await user.type(field, "expired");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("The setup code expired.")).toBeTruthy();
+    expect(field.value).toBe("");
+
+    await user.type(field, "replacement");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await user.click(await screen.findByRole("button", { name: "Invite a device" }));
+    await user.click(await screen.findByRole("button", { name: "Copy setup code" }));
+    expect(await navigator.clipboard.readText()).toBe("test-pairing-invite");
+    expect(await screen.findByText("Setup code copied.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(native.mock.calls).toEqual([
+      ["tailnet_request", { action: "status" }],
+      ["tailnet_request", { action: "connect", code: "expired" }],
+      ["tailnet_request", { action: "connect", code: "replacement" }],
+      ["tailnet_request", { action: "invite", code: "" }],
+      ["tailnet_request", { action: "pause", code: "" }],
+    ]);
+  });
+
   it("sends the system clipboard to the selected phone with one click", async () => {
     const user = userEvent.setup();
     native.mockImplementation(async (command) => {
