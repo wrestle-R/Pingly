@@ -112,7 +112,7 @@ def main():
     args = parser.parse_args()
     if bool(args.fixture_apk_directory) != bool(args.fixture):
         parser.error("the fixture binary and its APK directory must be provided together")
-    if adb("shell", "pm", "path", "com.tailscale.ipn").strip():
+    if "package:com.tailscale.ipn" in adb("shell", "pm", "list", "packages", "com.tailscale.ipn").splitlines():
         raise RuntimeError("Expected an emulator without the Tailscale client")
     apk, = args.apk_directory.rglob("*.apk")
     verify_invalid_code(apk)
