@@ -66,6 +66,18 @@ class FileTransfers(private val context: Context, private val bridge: BridgePlug
         } catch (_: Exception) {cancel(id);status="Could not create transfer storage. Check free space."}
     }
     @Synchronized fun reject(id: String) {cancel(id);bridge.send("file_cancel",JSONObject().put("id",id))}
+
+    private fun commitDownload(staged: File, name: String): File = synchronized(downloadCommitLock) {
+        // Every peer saves into this app-private directory from the same process.
+        for (index in 0..999) {
+            val candidate = File(directory, if (index == 0) name else "$index-$name")
+            if (candidate.exists()) continue
+            android.system.Os.rename(staged.absolutePath, candidate.absolutePath)
+            return@synchronized candidate
+        }
+        throw java.io.IOException("No available name for the downloaded file")
+    }
+
     @Synchronized fun offer(uri: Uri, root: String? = null) {
         if(!bridge.canSend("files") || outgoing.size>=4 || root?.let {!allowedRoot(it)} == true) {status="Enable files on both devices and reconnect.";return}
         var opened: InputStream? = null
@@ -125,16 +137,9 @@ class FileTransfers(private val context: Context, private val bridge: BridgePlug
                         if(hash!=item.hash) {reject(id);status="Transfer checksum mismatch.";return}
                         (item.stream as? java.io.FileOutputStream)?.fd?.sync()
                         item.stream?.close();item.stream=null
-                        var committed=false
-                        var saved:File?=null
-                        for(index in 0..999){
-                            val candidate=File(directory,if(index==0)item.offer.name else "$index-${item.offer.name}")
-                            try { android.system.Os.link(item.file!!.absolutePath,candidate.absolutePath);committed=true;saved=candidate;break }
-                            catch(e:android.system.ErrnoException){if(e.errno!=android.system.OsConstants.EEXIST) throw e}
-                        }
-                        if(!committed) throw IllegalStateException()
-                        item.file?.delete()
-                        saved?.let {savedFiles[id]=it};if(savedFiles.size>32)savedFiles.remove(savedFiles.keys.first())
+                        val saved = commitDownload(requireNotNull(item.file), item.offer.name)
+                        savedFiles[id] = saved
+                        if (savedFiles.size > 32) savedFiles.remove(savedFiles.keys.first())
                         item.file=null;item.offer.state="saved";completed.addLast(item.offer.copy());if(completed.size>32)completed.removeFirst();incoming.remove(id)
                         bridge.send("file_done",JSONObject().put("id",id));status="File saved in Pingly downloads. Nothing was opened."
                     } else bridge.send("file_next",JSONObject().put("id",id).put("offset",item.offer.received))
@@ -196,5 +201,9 @@ class FileTransfers(private val context: Context, private val bridge: BridgePlug
             bridge.send("folder_entries",JSONObject().put("entries",entries).put("node",nodeId).put("next_offset",nextOffset))
         } catch (_: Exception) {status="Shared folder access was revoked or unavailable.";bridge.send("folder_entries",JSONObject().put("entries",JSONArray()).put("error","access_unavailable"))}
     }
-    companion object {private const val CHUNK=12*1024;private const val MAX=100L*1024*1024}
+    companion object {
+        private const val CHUNK = 12 * 1024
+        private const val MAX = 100L * 1024 * 1024
+        private val downloadCommitLock = Any()
+    }
 }
