@@ -45,7 +45,8 @@ class LanLink(
     context: Context,
     linkProvider: BaseLinkProvider,
     override var deviceInfo: DeviceInfo,
-    @Volatile private var socket: SSLSocket
+    @Volatile private var socket: SSLSocket,
+    @Volatile private var embeddedTailnet: Boolean = false
 ) : BaseLink(context, linkProvider) {
 
     override val name = "LanLink"
@@ -53,12 +54,13 @@ class LanLink(
     val usesPrivateVpn: Boolean
         get() {
             val current = socket
-            return (current.localAddress.isCGNAT && current.inetAddress.isCGNAT) ||
+            return embeddedTailnet || (current.localAddress.isCGNAT && current.inetAddress.isCGNAT) ||
                 (current.localAddress.isTailscaleIpv6 && current.inetAddress.isTailscaleIpv6)
         }
 
     internal val usesTailscale: Boolean
         get() {
+            if (embeddedTailnet) return true
             val current = socket
             val local = current.localAddress
             val peer = current.inetAddress
@@ -84,9 +86,10 @@ class LanLink(
         }
     }
 
-    fun reset(newSocket: SSLSocket, newDeviceInfo: DeviceInfo) {
+    fun reset(newSocket: SSLSocket, newDeviceInfo: DeviceInfo, newEmbeddedTailnet: Boolean = false) {
         deviceInfo = newDeviceInfo
         val oldSocket = socket
+        embeddedTailnet = newEmbeddedTailnet
         socket = newSocket
         oldSocket.closeSafe() // This should cancel the readThread
         startListening()

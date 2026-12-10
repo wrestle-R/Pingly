@@ -39,6 +39,7 @@ import org.kde.kdeconnect.plugins.runcommand.RunCommandPlugin
 import org.kde.kdeconnect.plugins.share.SendFileActivity
 import org.kde.kdeconnect.ui.MainActivity
 import org.kde.kdeconnect_tp.R
+import java.net.Socket
 
 /**
  * This class (still) does 3 things:
@@ -96,6 +97,10 @@ class BackgroundService : Service() {
             linkProvider.removeConnectionReceiver(connectionReceiver)
         }
     }
+
+    internal fun connectRemotePairing(socket: Socket, peerId: String, protocol: Int, fingerprint: ByteArray): Boolean =
+        linkProviders.filterIsInstance<LanLinkProvider>().firstOrNull()
+            ?.connectRemotePairing(socket, peerId, protocol, fingerprint) == true
 
     /** This will called only once, even if we launch the service intent several times */
     @MainThread

@@ -11,6 +11,7 @@ on:
       - 'tauri/native/tailnet/**'
       - '.github/workflows/android-validation.yml'
       - 'docs/releases/tools/setup-sdk.py'
+      - 'docs/releases/tools/test-android-tailnet.py'
 
 permissions:
   contents: read
@@ -54,3 +55,37 @@ jobs:
             app/build/reports/lint-results-debug.*
           if-no-files-found: warn
           retention-days: 7
+      - name: Upload debug APK for emulator testing
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-debug-for-emulator
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  embedded-setup-emulator:
+    if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-debug-for-emulator
+          path: ${{ runner.temp }}/pingly-candidate
+      - name: Enable emulator acceleration
+        run: |
+          sudo chown "$USER":kvm /dev/kvm
+          sudo chmod 660 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 docs/releases/tools/test-android-tailnet.py "$RUNNER_TEMP/pingly-candidate"

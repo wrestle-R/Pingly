@@ -53,6 +53,32 @@ void Device::privateReceivedPacket(const NetworkPacket &np)''')
         const QList<KdeConnectPlugin *> plugins''')
     patch('core/device.cpp', '    KdeConnectConfig::instance().removeTrustedDevice(id());', '    d->m_pingoraEnvelopes.clear();\n    KdeConnectConfig::instance().removeTrustedDevice(id());')
     patch('core/device.cpp', '    if (d->m_deviceLinks.isEmpty()) {\n        reloadPlugins();', '    if (d->m_deviceLinks.isEmpty()) {\n        d->m_pingoraEnvelopes.clear();\n        reloadPlugins();')
+    patch('core/daemon.h', '    Q_SCRIPTABLE QString selfId() const;', '''    Q_SCRIPTABLE QString selfId() const;
+    Q_SCRIPTABLE QString pinglyPairingIdentity() const;''')
+    patch('core/daemon.cpp', '#include <QDBusMetaType>', '''#include <QCryptographicHash>
+#include <QDBusMetaType>
+#include <QJsonDocument>
+#include <QJsonObject>''')
+    patch('core/daemon.cpp', 'void Daemon::forceOnNetworkChange()', '''QString Daemon::pinglyPairingIdentity() const
+{
+    for (auto *provider : d->m_linkProviders) {
+        const auto *lan = qobject_cast<const LanLinkProvider *>(provider);
+        if (!lan || !lan->tcpPort()) continue;
+        const auto identity = KdeConnectConfig::instance().deviceInfo();
+        const auto fingerprint = identity.certificate.digest(QCryptographicHash::Sha256).toHex();
+        if (fingerprint.size() != 64) return {};
+        const QJsonObject data{
+            {QStringLiteral("device_id"), identity.id},
+            {QStringLiteral("protocol"), identity.protocolVersion},
+            {QStringLiteral("fingerprint"), QString::fromLatin1(fingerprint)},
+            {QStringLiteral("port"), int(lan->tcpPort())},
+        };
+        return QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+    }
+    return {};
+}
+
+void Daemon::forceOnNetworkChange()''')
     # No dynamic plugin discovery: advertise only the paired adapter capability.
     p = source / 'core/pluginloader.cpp'
     s = p.read_text().replace('    QSet<QString> ret;\n    for (const KPluginMetaData &service : plugins)', '    QSet<QString> ret{QStringLiteral("pingora.envelope")};\n    for (const KPluginMetaData &service : plugins)')

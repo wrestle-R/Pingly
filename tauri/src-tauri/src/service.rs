@@ -130,6 +130,14 @@ fn call<R: ReadAll>(
         .map_err(|_| "The LAN service returned an invalid response".into())
 }
 
+pub fn pairing_identity() -> Result<serde_json::Value, String> {
+    let (identity,): (String,) = call(ROOT, DAEMON, "pinglyPairingIdentity", ())?;
+    if identity.len() > 1024 {
+        return Err("The local pairing identity is invalid.".into());
+    }
+    serde_json::from_str(&identity).map_err(|_| "The local pairing service is unavailable.".into())
+}
+
 fn ids(paired: bool) -> Result<Vec<String>, String> {
     let (ids,): (Vec<String>,) = call(ROOT, DAEMON, "devices", (false, paired))?;
     let mut seen = HashSet::new();

@@ -35,6 +35,7 @@ type Node struct {
 	dir     string
 	name    string
 	server  *tsnet.Server
+	forward *forwarder
 	address netip.Addr
 	control string
 }
@@ -213,6 +214,10 @@ func (n *Node) Pause() error {
 		return err
 	}
 	if n.server != nil {
+		if n.forward != nil {
+			_ = n.forward.listener.Close()
+			n.forward = nil
+		}
 		err = n.server.Close()
 		n.server = nil
 		n.address = netip.Addr{}
@@ -246,6 +251,10 @@ func (n *Node) Close() error {
 	defer n.mu.Unlock()
 	var err error
 	if n.server != nil {
+		if n.forward != nil {
+			_ = n.forward.listener.Close()
+			n.forward = nil
+		}
 		err = n.server.Close()
 		n.server = nil
 		n.address = netip.Addr{}

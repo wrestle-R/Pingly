@@ -1,0 +1,58 @@
+name: Embedded Tailscale validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - qa/pingly-embedded-tailnet
+    paths:
+      - 'tauri/**'
+      - '.github/workflows/embedded-tailnet-validation.yml'
+      - 'docs/releases/tools/test-tailnet-helper.py'
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    name: Embedded transport and desktop UI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - name: Test enrollment, persisted identity and peer transport with an isolated control server
+        working-directory: tauri/native/tailnet
+        run: go test -mod=readonly -race -count=1 -tags ts_omit_logtail ./...
+      - name: Build and exercise the packaged helper command
+        working-directory: tauri/native/tailnet
+        run: |
+          helper="$RUNNER_TEMP/pingly-tailnet$(go env GOEXE)"
+          CGO_ENABLED=0 go build -mod=readonly -tags ts_omit_logtail -trimpath -o "$helper" ./cmd/pingly-tailnet
+          python ../../../docs/releases/tools/test-tailnet-helper.py "$helper"
+      - name: Set up Node.js for the desktop UI
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/frontend/package-lock.json
+      - name: Install, test and build the desktop webview
+        if: ${{ !cancelled() }}
+        working-directory: tauri/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build

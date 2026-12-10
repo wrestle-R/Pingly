@@ -19,7 +19,7 @@ import org.kde.kdeconnect.pingora.EmbeddedTailnet
 import org.kde.kdeconnect.pingora.EmbeddedTailnet.Status
 import org.kde.kdeconnect_tp.R
 
-internal fun Fragment.showTailnetSetup() {
+internal fun Fragment.showTailnetSetup(onPairingReady: () -> Unit) {
     val context = requireContext()
     val field = TextInputEditText(context).apply {
         isSingleLine = true
@@ -45,36 +45,42 @@ internal fun Fragment.showTailnetSetup() {
         .setTitle(R.string.pingly_tailnet_title)
         .setView(body)
         .setNegativeButton(android.R.string.cancel, null)
+        .setNeutralButton(R.string.pingly_tailnet_disconnect, null)
         .setPositiveButton(R.string.pingly_tailnet_connect, null)
         .show()
     val action = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+    val disconnect = dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
+    disconnect.setOnClickListener { EmbeddedTailnet.stop(context, userRequested = true) }
     action.setOnClickListener {
-        if (EmbeddedTailnet.status.value == Status.CONNECTED) {
-            EmbeddedTailnet.stop(context, userRequested = true)
+        val code = field.text?.toString().orEmpty()
+        if (code.length > 8192) {
+            input.error = getString(R.string.pingly_tailnet_invalid_code)
         } else {
-            val code = field.text?.toString().orEmpty()
-            if (code.length > 4096) {
-                input.error = getString(R.string.pingly_tailnet_invalid_code)
-            } else {
-                input.error = null
-                EmbeddedTailnet.connect(context, code)
-                field.text?.clear()
-            }
+            input.error = null
+            EmbeddedTailnet.connect(context, code)
+            field.text?.clear()
         }
     }
     val updates = viewLifecycleOwner.lifecycleScope.launch {
         EmbeddedTailnet.status.collect { status ->
-            val connected = status == Status.CONNECTED
+            if (status == Status.PAIR_READY) {
+                EmbeddedTailnet.acknowledgePairing()
+                dialog.dismiss()
+                onPairingReady()
+                return@collect
+            }
+            val connected = status == Status.CONNECTED || status == Status.PAIR_UNAVAILABLE
             description.setText(when (status) {
                 Status.DISCONNECTED -> R.string.pingly_tailnet_setup_help
                 Status.CONNECTING -> R.string.pingly_tailnet_connecting
-                Status.CONNECTED -> R.string.pingly_tailnet_connected
+                Status.CONNECTED, Status.PAIR_READY -> R.string.pingly_tailnet_connected
+                Status.PAIR_UNAVAILABLE -> R.string.pingly_tailnet_pair_unavailable
                 Status.UNAVAILABLE -> R.string.pingly_tailnet_unavailable
             })
-            input.visibility = if (connected) View.GONE else View.VISIBLE
+            disconnect.visibility = if (connected) View.VISIBLE else View.GONE
             field.isEnabled = status != Status.CONNECTING
             action.isEnabled = status != Status.CONNECTING
-            action.setText(if (connected) R.string.pingly_tailnet_disconnect else R.string.pingly_tailnet_connect)
+            action.setText(if (connected) R.string.pingly_tailnet_pair else R.string.pingly_tailnet_connect)
         }
     }
     dialog.setOnDismissListener { updates.cancel() }

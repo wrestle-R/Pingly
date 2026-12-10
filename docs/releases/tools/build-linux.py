@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(prefix='pingora-package-') as temp:
  shutil.copy2(root/'tauri/frontend/public/brand/pingly.svg',d/'brand/pingora.svg')
  shutil.copy2(root/'tauri/src-tauri/icons/icon.png',d/'brand/pingora.png')
  shutil.copy2(root/'tauri/src-tauri/target/release/pingora-desktop',d/'pingora-desktop');shutil.copy2(native,d/'native/kdeconnectd')
+ subprocess.run(['go','build','-mod=readonly','-tags=ts_omit_logtail','-trimpath','-ldflags=-s -w','-o',str(d/'native/pingly-tailnet'),'./cmd/pingly-tailnet'],cwd=root/'tauri/native/tailnet',env={**os.environ,'CGO_ENABLED':'0'},check=True)
  (d/'native/lib').mkdir()
  for folder in ['bin','lib']:
   for library in (build/folder).glob('*.so*'):shutil.copy2(library,d/'native/lib'/library.name)

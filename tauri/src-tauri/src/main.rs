@@ -12,6 +12,7 @@ mod observe;
 mod runtime;
 mod service;
 mod system;
+mod tailnet;
 mod transfers;
 mod updates;
 
@@ -432,8 +433,12 @@ fn main() {
                 .path()
                 .download_dir()
                 .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))?;
+            let data_dir = app.path().app_data_dir()?;
+            let tailnet = Arc::new(tailnet::Tailnet::open(data_dir.join("tailnet")));
+            app.manage(Arc::clone(&tailnet));
+            std::thread::spawn(move || tailnet.resume());
             let runtime =
-                runtime::Runtime::open(app.path().app_data_dir()?, downloads.join("Pingly"))
+                runtime::Runtime::open(data_dir, downloads.join("Pingly"))
                     .map_err(std::io::Error::other)?;
             runtime.set_native(native::start(Arc::clone(&runtime), app.handle().clone()));
             observe::start(Arc::clone(&runtime));
@@ -445,6 +450,7 @@ fn main() {
             lan_running,
             quit_app,
             device_list,
+            tailnet::tailnet_request,
             pairing,
             start_lan,
             stop_lan,

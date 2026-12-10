@@ -15,8 +15,9 @@ import (
 )
 
 type request struct {
-	Action string `json:"action"`
-	Code   string `json:"code"`
+	Action   string            `json:"action"`
+	Code     string            `json:"code"`
+	Identity *node.LanIdentity `json:"identity"`
 }
 
 type response struct {
@@ -80,7 +81,11 @@ func handle(ctx context.Context, instance *node.Node, req request) response {
 	case "pause":
 		err = instance.Pause()
 	case "invite":
-		reply.Invite, err = instance.Invite(ctx)
+		if req.Identity == nil {
+			err = errors.New("the local pairing service is unavailable")
+		} else {
+			reply.Invite, err = instance.CreatePairingInvite(ctx, *req.Identity)
+		}
 	default:
 		err = errors.New("unsupported Tailscale action")
 	}

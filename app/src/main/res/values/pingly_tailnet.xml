@@ -2,11 +2,13 @@
 <resources>
     <string name="pingly_tailnet_title">Tailscale setup</string>
     <string name="pingly_tailnet_connect">Connect</string>
+    <string name="pingly_tailnet_pair">Find invited device</string>
     <string name="pingly_tailnet_disconnect">Disconnect</string>
     <string name="pingly_tailnet_setup_code">Pingly setup code</string>
     <string name="pingly_tailnet_setup_help">Enter the setup code from your Pingly invitation. Leave it blank to reconnect to a saved tailnet.</string>
     <string name="pingly_tailnet_connecting">Connecting to Tailscale…</string>
-    <string name="pingly_tailnet_connected">Pingly has joined your tailnet.</string>
+    <string name="pingly_tailnet_connected">Pingly has joined your tailnet. Enter a pairing invite to find a new computer.</string>
+    <string name="pingly_tailnet_pair_unavailable">Pingly has joined your tailnet, but couldn’t reach the invited computer. Check that Pingly is open on it and try the invite again.</string>
     <string name="pingly_tailnet_unavailable">Could not connect. Try again, or ask for a new setup code.</string>
     <string name="pingly_tailnet_invalid_code">This setup code is too long.</string>
 </resources>

@@ -234,7 +234,7 @@ class SharingFragment : Fragment() {
             button(getString(R.string.pingora_file_send_add_widget)) { WidgetPreviews.pin(context, WidgetPreviews.Kind.SEND_FILE) }
         }
         button("Advanced network addresses") { startActivity(Intent(context, CustomDevicesActivity::class.java)) }
-        button(getString(R.string.pingly_tailnet_title)) { showTailnetSetup() }
+        button(getString(R.string.pingly_tailnet_title)) { openTailscaleSetup() }
         button("Connection & Android permissions") {(activity as? MainActivity)?.openPingoraPage("health")}
         text("Permissions & folders", true)
         text("Sharing features start enabled. Android still needs your approval for notification access and folders.")
@@ -310,6 +310,10 @@ class SharingFragment : Fragment() {
         }
     }
     override fun onDestroyView() { handler.removeCallbacks(refreshStatus); snackbar?.dismiss(); snackbar=null; connectionLabel=null; batteryLabel=null;telemetryLabel=null;syncLabel=null;profileButtons.clear(); content=null; super.onDestroyView() }
+    private fun openTailscaleSetup() = showTailnetSetup {
+        (activity as? MainActivity)?.openPingoraPage("devices")
+    }
+
     private fun addAction(
         parent: LinearLayout,
         title: String,
@@ -447,7 +451,7 @@ class SharingFragment : Fragment() {
             addAction(summary, getString(R.string.home_pair_laptop), primary = true) {
                 (activity as? MainActivity)?.openPingoraPage("devices")
             }
-            addAction(summary, getString(R.string.pingly_tailnet_title)) { showTailnetSetup() }
+            addAction(summary, getString(R.string.pingly_tailnet_title)) { openTailscaleSetup() }
             return
         }
 

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { TailnetSetup } from "@/components/tailnet-setup";
 import {
   Select,
   SelectTrigger,
@@ -274,6 +275,7 @@ export function Settings() {
         <Action action={async () => { if(window.confirm("Quit Pingly and disconnect this laptop?")) await invoke("quit_app"); }}>Quit Pingly</Action>
       </Panel>
       <Updates />
+      <TailnetSetup />
       <Panel
         title="Connection diagnostics"
         description="A small, redacted report for troubleshooting. Private notification and clipboard content stay out."

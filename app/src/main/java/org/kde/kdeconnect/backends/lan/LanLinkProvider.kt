@@ -47,8 +47,11 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import javax.net.ssl.HandshakeCompletedEvent
 import javax.net.ssl.SSLSocket
@@ -290,6 +293,29 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         }
     }
 
+    @WorkerThread
+    internal fun connectRemotePairing(socket: Socket, peerId: String, protocol: Int, fingerprint: ByteArray): Boolean {
+        if (isStopped || peerId == DeviceHelper.getDeviceId(context) || protocol != DeviceHelper.PROTOCOL_VERSION) return false
+        configureSocket(socket)
+        val identity = DeviceHelper.getDeviceInfo(context).toIdentityPacket().apply {
+            this["targetDeviceId"] = peerId
+            this["targetProtocolVersion"] = protocol
+        }
+        socket.getOutputStream().apply {
+            write(identity.serialize().toByteArray(Charsets.UTF_8))
+            flush()
+        }
+        val peer = NetworkPacket(NetworkPacket.PACKET_TYPE_IDENTITY).apply {
+            this["deviceId"] = peerId
+            this["protocolVersion"] = protocol
+        }
+        val linked = CountDownLatch(1)
+        identityPacketReceived(peer, socket, ConnectionStarted.Remotely, TrustedDevices.isTrustedDevice(context, peerId), fingerprint) {
+            linked.countDown()
+        }
+        return linked.await(12, TimeUnit.SECONDS)
+    }
+
     /**
      * Called when a new 'identity' packet is received. Those are passed here by
      * [.tcpPacketReceived] and [.udpPacketReceived].
@@ -306,7 +332,9 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         identityPacket: NetworkPacket,
         socket: Socket,
         connectionStarted: ConnectionStarted,
-        deviceTrusted: Boolean
+        deviceTrusted: Boolean,
+        expectedFingerprint: ByteArray? = null,
+        activated: (() -> Unit)? = null
     ) {
         val deviceId = identityPacket.getString("deviceId")
         val protocolVersion = identityPacket.getInt("protocolVersion")
@@ -371,9 +399,13 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
                         secureIdentityPacket = identityPacket
                     }
                     val certificate = event.peerCertificates[0]
+                    if (expectedFingerprint != null && !MessageDigest.isEqual(expectedFingerprint, MessageDigest.getInstance("SHA-256").digest(certificate.encoded))) {
+                        sslSocket.closeSafe()
+                        return@runOnNewThread
+                    }
                     val deviceInfo = DeviceInfo.fromIdentityPacketAndCert(secureIdentityPacket, certificate)
                     Log.i("KDE/LanLinkProvider", "Handshake as $mode successful with ${deviceInfo.name} secured with ${event.cipherSuite}")
-                    addOrUpdateLink(sslSocket, deviceInfo)
+                    if (addOrUpdateLink(sslSocket, deviceInfo, expectedFingerprint != null)) activated?.invoke()
                 } catch (e: SerializationException) {
                     Log.e("KDE/LanLinkProvider", "Remote device doesn't correctly implement protocol version 8", e)
                     sslSocket.closeSafe()
@@ -404,11 +436,11 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
      */
     @WorkerThread
     @Synchronized
-    private fun addOrUpdateLink(socket: SSLSocket, deviceInfo: DeviceInfo) {
+    private fun addOrUpdateLink(socket: SSLSocket, deviceInfo: DeviceInfo, embeddedTailnet: Boolean): Boolean {
         var linkCreated = false
         val link = visibleDevices.computeIfAbsent(deviceInfo.id) {
             linkCreated = true
-            LanLink(context, this, deviceInfo, socket)
+            LanLink(context, this, deviceInfo, socket, embeddedTailnet)
         }
 
         if (linkCreated) {
@@ -419,12 +451,13 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
             if (link.deviceInfo.certificate != deviceInfo.certificate) {
                 Log.e("LanLinkProvider", "LanLink was asked to replace a socket but the certificate doesn't match, aborting")
                 socket.closeSafe()
-                return
+                return false
             }
             Log.d("KDE/LanLinkProvider", "Reusing same link for device ${deviceInfo.id}")
-            link.reset(socket, deviceInfo)
+            link.reset(socket, deviceInfo, embeddedTailnet)
             onDeviceInfoUpdated(deviceInfo)
         }
+        return true
     }
 
     @Synchronized
