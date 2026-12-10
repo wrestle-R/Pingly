@@ -1,0 +1,54 @@
+name: Windows native service validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - qa/pingly-embedded-tailnet
+    paths:
+      - '.github/workflows/windows-native-validation.yml'
+      - 'tauri/native/bridge.py'
+      - 'tauri/native/prepare.py'
+      - 'tauri/native/source.json'
+
+permissions:
+  contents: read
+
+jobs:
+  native-daemon:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision Qt and KDE Frameworks dependencies
+        shell: pwsh
+        run: |
+          $craftRevision = 'a840d26acd5f55a1577e98804137c04eadb65b4d'
+          $checkout = Join-Path $env:RUNNER_TEMP 'craft-source'
+          $root = Join-Path $env:RUNNER_TEMP 'craft'
+          git init $checkout
+          git -C $checkout fetch --depth 1 https://github.com/KDE/craft.git $craftRevision
+          git -C $checkout checkout --detach FETCH_HEAD
+          python "$checkout/setup/CraftBootstrap.py" --prefix $root --localDev $checkout --use-defaults
+          & "$root/craft/craftenv.ps1"
+          craft --install-deps kdeconnect-kde
+      - name: Build Pingly's pinned native service
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'craft'
+          & "$root/craft/craftenv.ps1"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $studio = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
+          Import-Module "$studio/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:CMAKE_PREFIX_PATH = $root
+          $manifest = Get-Content tauri/native/source.json -Raw | ConvertFrom-Json
+          $source = Join-Path $env:RUNNER_TEMP 'pingly-native-upstream.tar.gz'
+          Invoke-WebRequest -Uri $manifest.archive_url -OutFile $source
+          python tauri/native/prepare.py $source
+          $daemon = 'tauri/target/native/build/bin/kdeconnectd.exe'
+          if (!(Test-Path $daemon)) { throw 'Pingly native service executable was not built' }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & $daemon --version
