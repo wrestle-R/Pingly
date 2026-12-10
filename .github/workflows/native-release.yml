@@ -76,6 +76,8 @@ jobs:
         run: python3 docs/releases/tools/build-release.py --stage android
       - name: Build pinned native LAN service
         run: python3 docs/releases/tools/build-release.py --stage native
+      - name: Verify pairing approval, reconnect and unpair on the native LAN service
+        run: dbus-run-session -- python3 docs/releases/tools/test-linux-tailnet-service.py tauri/target/native/build/bin/kdeconnectd
       - name: Build and verify Linux package
         run: python3 docs/releases/tools/build-release.py --stage linux
       - name: Assemble source and build provenance

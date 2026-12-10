@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='pingora-package-check-') as temporary:
                 raise SystemExit('Unsafe package entry')
         archive.extractall(directory,filter='data')
     package=directory/'Pingora'
-    required=['pingora-desktop','native/kdeconnectd','COPYING','native-source.json','updates/install.py','updates/trust/update-public-key.hex']
+    required=['pingora-desktop','native/kdeconnectd','native/pingly-tailnet','COPYING','native-source.json','updates/install.py','updates/trust/update-public-key.hex']
     if not all((package/name).is_file() for name in required):raise SystemExit('Incomplete portable package')
     trust=Path(__file__).resolve().parents[1]/'trust/update-public-key.hex'
     if (package/'updates/trust/update-public-key.hex').read_bytes()!=trust.read_bytes():raise SystemExit('Bundled installer trust anchor differs from this source')
@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory(prefix='pingora-package-check-') as temporary:
             own=[line for line in result.stdout.splitlines() if 'libkdeconnectcore.so' in line]
             if not own or not all(str(package/'native/lib')+'/' in line for line in own):raise SystemExit('Native service did not resolve its bundled core library')
     home=directory/'home';home.mkdir();environment.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'))
+    subprocess.run(['python3', str(Path(__file__).with_name('test-tailnet-helper.py')),
+                    str(package/'native/pingly-tailnet')], env=environment, check=True, timeout=35)
     result=subprocess.run([str(package/'pingora-desktop'),'--probe-health'],env=environment,capture_output=True,text=True,check=True,timeout=15)
     health=json.loads(result.stdout)
     if health.get('bundled_ui') is not True:raise SystemExit('Packaged application still expects a development server')
