@@ -27,6 +27,20 @@ plugins {
 }
 
 val licenseResDir = "$projectDir/build/dependency-license-res"
+val tailnetSource = rootProject.file("../tauri/native/tailnet")
+val tailnetAar = layout.buildDirectory.file("generated/tailnet/pingly-tailnet.aar")
+val buildTailnet by tasks.registering(Exec::class) {
+    description = "Builds Pingly's embedded Tailscale Android library."
+    inputs.files(fileTree(tailnetSource) {
+        include("**/*.go", "go.mod", "go.sum", "build-android.py")
+        exclude("**/*_test.go")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(tailnetAar)
+    commandLine(
+        "python3", tailnetSource.resolve("build-android.py"),
+        "--sdk", androidComponents.sdkComponents.sdkDirectory.get().asFile, "--output", tailnetAar.get().asFile
+    )
+}
 
 kotlin {
     compilerOptions {
@@ -247,6 +261,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation(files(tailnetAar).builtBy(buildTailnet))
     // It has a bug that causes a crash when using PosixFilePermission and minSdk < 26.
     // It has been used in SSHD Core.
     // We have taken a workaround to fix it.

@@ -33,6 +33,7 @@ import org.kde.kdeconnect.backends.bluetooth.BluetoothLinkProvider
 import org.kde.kdeconnect.backends.lan.LanLinkProvider
 import org.kde.kdeconnect.helpers.NotificationHelper
 import org.kde.kdeconnect.pingora.ClipboardSendActivity
+import org.kde.kdeconnect.pingora.EmbeddedTailnet
 import org.kde.kdeconnect.plugins.runcommand.RunCommandActivity
 import org.kde.kdeconnect.plugins.runcommand.RunCommandPlugin
 import org.kde.kdeconnect.plugins.share.SendFileActivity
@@ -238,6 +239,7 @@ class BackgroundService : Service() {
     override fun onDestroy() {
         Log.d("KdeConnect/BgService", "onDestroy")
         initialized = false
+        EmbeddedTailnet.stop(this)
         for (linkProvider in linkProviders) {
             linkProvider.onStop()
         }
@@ -268,6 +270,7 @@ class BackgroundService : Service() {
                 startForeground(FOREGROUND_NOTIFICATION_ID, createForegroundNotification())
             }
         }
+        if (createdInThisStart) EmbeddedTailnet.resume(this)
         val skipInitialRefresh = createdInThisStart
         createdInThisStart = false
         if (!skipInitialRefresh && intent != null && intent.getBooleanExtra("refresh", false)) {

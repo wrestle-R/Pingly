@@ -234,11 +234,7 @@ class SharingFragment : Fragment() {
             button(getString(R.string.pingora_file_send_add_widget)) { WidgetPreviews.pin(context, WidgetPreviews.Kind.SEND_FILE) }
         }
         button("Advanced network addresses") { startActivity(Intent(context, CustomDevicesActivity::class.java)) }
-        button("Tailscale app routing") {
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
-                "https://tailscale.com/docs/features/client/android-app-split-tunneling"
-            )))
-        }
+        button(getString(R.string.pingly_tailnet_title)) { showTailnetSetup() }
         button("Connection & Android permissions") {(activity as? MainActivity)?.openPingoraPage("health")}
         text("Permissions & folders", true)
         text("Sharing features start enabled. Android still needs your approval for notification access and folders.")
@@ -451,6 +447,7 @@ class SharingFragment : Fragment() {
             addAction(summary, getString(R.string.home_pair_laptop), primary = true) {
                 (activity as? MainActivity)?.openPingoraPage("devices")
             }
+            addAction(summary, getString(R.string.pingly_tailnet_title)) { showTailnetSetup() }
             return
         }
 
