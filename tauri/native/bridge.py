@@ -5,10 +5,10 @@ import sys
 
 
 def apply(source: Path):
-    def patch(name, before, after):
+    def patch(name, before, after, marker=None):
         p = source / name
         s = p.read_text()
-        if after in s:
+        if (marker or after) in s:
             return
         if before not in s:
             raise RuntimeError(f'Pinned bridge context missing: {name}')
@@ -78,7 +78,47 @@ void Device::privateReceivedPacket(const NetworkPacket &np)''')
     return {};
 }
 
-void Daemon::forceOnNetworkChange()''')
+void Daemon::forceOnNetworkChange()''', marker='QString Daemon::pinglyPairingIdentity() const')
+    patch('core/daemon.cpp', '            {QStringLiteral("port"), int(lan->tcpPort())},',
+          '''            {QStringLiteral("port"), int(lan->tcpPort())},
+            {QStringLiteral("trusted_port"), int(lan->pinglyTrustedPort())},''')
+    patch('core/backends/lan/lanlinkprovider.h', '    Server *m_server;', '''    Server *m_server;
+    Server *m_pinglyTrustedServer;''')
+    patch('core/backends/lan/lanlinkprovider.h', '    uint16_t tcpPort() const', '''    uint16_t pinglyTrustedPort() const;
+
+    uint16_t tcpPort() const''')
+    patch('core/backends/lan/lanlinkprovider.cpp', '    : m_server(new Server(this))', '''    : m_server(new Server(this))
+    , m_pinglyTrustedServer(new Server(this))''')
+    patch('core/backends/lan/lanlinkprovider.cpp',
+          '    connect(m_server, &QTcpServer::newConnection, this, &LanLinkProvider::newTcpConnection);',
+          '''    connect(m_server, &QTcpServer::newConnection, this, &LanLinkProvider::newTcpConnection);
+    m_pinglyTrustedServer->setProxy(QNetworkProxy::NoProxy);
+    connect(m_pinglyTrustedServer, &QTcpServer::newConnection, this, &LanLinkProvider::newTcpConnection);''')
+    patch('core/backends/lan/lanlinkprovider.cpp', '    broadcastUdpDiscoveryPacket();', '''    m_pinglyTrustedServer->listen(QHostAddress::LocalHost, 0);
+    broadcastUdpDiscoveryPacket();''')
+    patch('core/backends/lan/lanlinkprovider.cpp', '    m_server->close();', '''    m_pinglyTrustedServer->close();
+    m_server->close();''')
+    patch('core/backends/lan/lanlinkprovider.cpp', 'void LanLinkProvider::newTcpConnection()', '''uint16_t LanLinkProvider::pinglyTrustedPort() const
+{
+    return m_pinglyTrustedServer->serverPort();
+}
+
+void LanLinkProvider::newTcpConnection()''')
+    patch('core/backends/lan/lanlinkprovider.cpp', '''    while (m_server->hasPendingConnections()) {
+        QSslSocket *socket = m_server->nextPendingConnection();''', '''    const bool trustedOnly = sender() == m_pinglyTrustedServer;
+    auto *server = trustedOnly ? m_pinglyTrustedServer : m_server;
+    while (server->hasPendingConnections()) {
+        QSslSocket *socket = server->nextPendingConnection();
+        socket->setProperty("pinglyTrustedOnly", trustedOnly);''')
+    patch('core/backends/lan/lanlinkprovider.cpp', '''    const QString &deviceId = receivedPacket.get<QString>(QStringLiteral("deviceId"));
+
+    bool isDeviceTrusted = KdeConnectConfig::instance().trustedDevices().contains(deviceId);''', '''    const QString &deviceId = receivedPacket.get<QString>(QStringLiteral("deviceId"));
+
+    bool isDeviceTrusted = KdeConnectConfig::instance().trustedDevices().contains(deviceId);
+    if (socket->property("pinglyTrustedOnly").toBool() && !isDeviceTrusted) {
+        socket->abort();
+        return;
+    }''')
     # No dynamic plugin discovery: advertise only the paired adapter capability.
     p = source / 'core/pluginloader.cpp'
     s = p.read_text().replace('    QSet<QString> ret;\n    for (const KPluginMetaData &service : plugins)', '    QSet<QString> ret{QStringLiteral("pingora.envelope")};\n    for (const KPluginMetaData &service : plugins)')

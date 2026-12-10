@@ -129,6 +129,27 @@ func verifyPairingTunnel(t *testing.T, ctx context.Context, owner *Node, control
 	if _, err := recipient.Connect(ctx, invite.SetupCode); err != nil {
 		t.Fatal(err)
 	}
+	endpoint, err := recipient.OpenPairingSocket(ctx, invite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyTunnelBytes(t, local, endpoint)
+
+	if err := owner.SetTrustedPort(local.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err = recipient.OpenReconnectSocket(ctx, invite.Address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyTunnelBytes(t, local, endpoint)
+}
+
+func verifyTunnelBytes(t *testing.T, local *net.TCPListener, endpoint DialEndpoint) {
+	t.Helper()
+	if err := local.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	reply := make(chan error, 1)
 	go func() {
 		connection, err := local.AcceptTCP()
@@ -150,10 +171,6 @@ func verifyPairingTunnel(t *testing.T, ctx context.Context, owner *Node, control
 		_, err = io.WriteString(connection, "response fixture")
 		reply <- err
 	}()
-	endpoint, err := recipient.OpenPairingSocket(ctx, invite)
-	if err != nil {
-		t.Fatal(err)
-	}
 	connection, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", endpoint.Port), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)

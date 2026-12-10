@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wrestle-R/Pingly/tailnet/enrollment"
@@ -31,14 +33,16 @@ func (e connectError) Error() string { return "the embedded Tailscale node could
 func (e connectError) Unwrap() error { return e.cause }
 
 type Node struct {
-	mu      sync.Mutex
-	db      *bolt.DB
-	dir     string
-	name    string
-	server  *tsnet.Server
-	forward *forwarder
-	address netip.Addr
-	control string
+	mu          sync.Mutex
+	db          *bolt.DB
+	dir         string
+	name        string
+	server      *tsnet.Server
+	forward     *forwarder
+	trusted     net.Listener
+	trustedPort atomic.Int32
+	address     netip.Addr
+	control     string
 }
 
 type state struct {
@@ -219,6 +223,7 @@ func (n *Node) Pause() error {
 			_ = n.forward.listener.Close()
 			n.forward = nil
 		}
+		n.stopTrustedListener()
 		err = n.server.Close()
 		n.server = nil
 		n.address = netip.Addr{}
@@ -256,6 +261,7 @@ func (n *Node) Close() error {
 			_ = n.forward.listener.Close()
 			n.forward = nil
 		}
+		n.stopTrustedListener()
 		err = n.server.Close()
 		n.server = nil
 		n.address = netip.Addr{}

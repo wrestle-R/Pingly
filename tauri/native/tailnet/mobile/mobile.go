@@ -25,6 +25,7 @@ func ParsePairing(code string) (*Pairing, error) {
 func (p *Pairing) DeviceID() string    { return p.invite.DeviceID }
 func (p *Pairing) Protocol() int       { return p.invite.Protocol }
 func (p *Pairing) Fingerprint() string { return p.invite.PeerCert }
+func (p *Pairing) Address() string     { return p.invite.Address.String() }
 func (e *Endpoint) Port() int          { return e.endpoint.Port }
 func (e *Endpoint) Pass() string       { return e.endpoint.Pass }
 
@@ -64,11 +65,17 @@ func (n *Node) EnrollPairing(pairing *Pairing) error {
 func (n *Node) DialPairing(pairing *Pairing) (*Endpoint, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	return n.pairingEndpoint(ctx, pairing)
+	endpoint, err := n.node.OpenPairingSocket(ctx, pairing.invite)
+	if err != nil {
+		return nil, err
+	}
+	return &Endpoint{endpoint: endpoint}, nil
 }
 
-func (n *Node) pairingEndpoint(ctx context.Context, pairing *Pairing) (*Endpoint, error) {
-	endpoint, err := n.node.OpenPairingSocket(ctx, pairing.invite)
+func (n *Node) DialReconnect(address string) (*Endpoint, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	endpoint, err := n.node.OpenReconnectSocket(ctx, address)
 	if err != nil {
 		return nil, err
 	}

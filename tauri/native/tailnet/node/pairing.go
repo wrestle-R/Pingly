@@ -21,6 +21,7 @@ import (
 )
 
 const pairingPort = 19160
+const reconnectPort = 19161
 const proxyHandshakeTimeout = 10 * time.Second
 
 type LanIdentity struct {
@@ -28,6 +29,7 @@ type LanIdentity struct {
 	Protocol    int    `json:"protocol"`
 	Fingerprint string `json:"fingerprint"`
 	Port        int    `json:"port"`
+	TrustedPort int    `json:"trusted_port"`
 }
 
 type RemotePairing struct {
@@ -111,7 +113,7 @@ func (n *Node) CreatePairingInvite(ctx context.Context, identity LanIdentity) (s
 			return "", errors.New("could not open Pingly's private pairing listener")
 		}
 		n.forward = &forwarder{listener: listener, passes: make(map[string]forwardPass)}
-		go n.forward.serve()
+		go serveConnections(listener, n.forward.forward)
 	}
 	if err := n.forward.allow(invite.Pass, identity.Port, grant.ExpiresAt); err != nil {
 		return "", err
@@ -144,6 +146,74 @@ func (n *Node) OpenPairingSocket(ctx context.Context, invite RemotePairing) (Dia
 		remote.Close()
 		return DialEndpoint{}, errors.New("could not start the Pingly pairing connection")
 	}
+	return openLocalProxy(remote)
+}
+
+// SetTrustedPort points the saved-pair route at the daemon's dedicated
+// loopback listener. That listener checks the existing Pingly trust and TLS
+// certificate before accepting each connection.
+func (n *Node) SetTrustedPort(port int) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if port == 0 {
+		n.stopTrustedListener()
+		return nil
+	}
+	if n.server == nil || port < 1024 || port > 65535 {
+		return errors.New("Pingly's reconnect service is unavailable")
+	}
+	if n.trusted == nil {
+		listener, err := n.server.Listen("tcp", ":"+strconv.Itoa(reconnectPort))
+		if err != nil {
+			return errors.New("could not open Pingly's reconnect listener")
+		}
+		n.trusted = listener
+		go serveConnections(listener, n.forwardTrusted)
+	}
+	n.trustedPort.Store(int32(port))
+	return nil
+}
+
+func (n *Node) stopTrustedListener() {
+	n.trustedPort.Store(0)
+	if n.trusted != nil {
+		_ = n.trusted.Close()
+		n.trusted = nil
+	}
+}
+
+func (n *Node) forwardTrusted(remote net.Conn) {
+	port := n.trustedPort.Load()
+	if port == 0 {
+		return
+	}
+	local, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), 2*time.Second)
+	if err != nil {
+		return
+	}
+	defer local.Close()
+	bridge(local, remote, remote)
+}
+
+func (n *Node) OpenReconnectSocket(ctx context.Context, address string) (DialEndpoint, error) {
+	addr, err := netip.ParseAddr(address)
+	if err != nil || !tsaddr.IsTailscaleIP(addr) {
+		return DialEndpoint{}, errors.New("invalid Pingly reconnect address")
+	}
+	n.mu.Lock()
+	server := n.server
+	n.mu.Unlock()
+	if server == nil {
+		return DialEndpoint{}, errors.New("Pingly is disconnected from Tailscale")
+	}
+	remote, err := server.Dial(ctx, "tcp", netip.AddrPortFrom(addr, reconnectPort).String())
+	if err != nil {
+		return DialEndpoint{}, errors.New("could not reach the saved Pingly device")
+	}
+	return openLocalProxy(remote)
+}
+
+func openLocalProxy(remote net.Conn) (DialEndpoint, error) {
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		remote.Close()
@@ -193,10 +263,10 @@ func (f *forwarder) claim(pass string, peer netip.Addr) (int, bool) {
 	return grant.port, true
 }
 
-func (f *forwarder) serve() {
+func serveConnections(listener net.Listener, handle func(net.Conn)) {
 	active := make(chan struct{}, 12)
 	for {
-		remote, err := f.listener.Accept()
+		remote, err := listener.Accept()
 		if err != nil {
 			return
 		}
@@ -204,7 +274,8 @@ func (f *forwarder) serve() {
 		case active <- struct{}{}:
 			go func() {
 				defer func() { <-active }()
-				f.forward(remote)
+				defer remote.Close()
+				handle(remote)
 			}()
 		default:
 			remote.Close()
@@ -213,7 +284,6 @@ func (f *forwarder) serve() {
 }
 
 func (f *forwarder) forward(remote net.Conn) {
-	defer remote.Close()
 	peer, err := netip.ParseAddrPort(remote.RemoteAddr().String())
 	if err != nil || !tsaddr.IsTailscaleIP(peer.Addr()) {
 		return

@@ -10,15 +10,21 @@ import java.net.Socket
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.kde.kdeconnect.BackgroundService
+import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.helpers.TrustedDevices
+import org.kde.kdeconnect.tailnet.mobile.Endpoint
 import org.kde.kdeconnect.tailnet.mobile.Mobile
 import org.kde.kdeconnect.tailnet.mobile.Node
+import org.json.JSONObject
 
 internal object EmbeddedTailnet {
     enum class Status { DISCONNECTED, CONNECTING, CONNECTED, PAIR_READY, PAIR_UNAVAILABLE, UNAVAILABLE }
@@ -29,6 +35,17 @@ internal object EmbeddedTailnet {
     val status = currentStatus.asStateFlow()
 
     private var node: Node? = null
+    private var reconnectJob: Job? = null
+    private var pendingApproval: Route? = null
+
+    private data class Route(val peer: String, val address: String, val protocol: Int, val fingerprint: String) {
+        val preferenceKey get() = "remote_route.$peer"
+        fun encode() = JSONObject()
+            .put("address", address)
+            .put("protocol", protocol)
+            .put("fingerprint", fingerprint)
+            .toString()
+    }
 
     fun connect(context: Context, setupCode: String) {
         val app = context.applicationContext
@@ -41,6 +58,27 @@ internal object EmbeddedTailnet {
 
     fun acknowledgePairing() {
         currentStatus.compareAndSet(Status.PAIR_READY, Status.CONNECTED)
+    }
+
+    fun pairingFinished(context: Context, peer: String, approved: Boolean) {
+        val app = context.applicationContext
+        scope.launch {
+            mutex.withLock {
+                val route = pendingApproval?.takeIf { it.peer == peer } ?: return@withLock
+                pendingApproval = null
+                if (approved && TrustedDevices.isTrustedDevice(app, peer)) remember(app, route)
+            }
+        }
+    }
+
+    fun forgetPeer(context: Context, peer: String) {
+        val app = context.applicationContext
+        scope.launch {
+            mutex.withLock {
+                if (pendingApproval?.peer == peer) pendingApproval = null
+                settings(app).edit { remove("remote_route.$peer") }
+            }
+        }
     }
 
     fun resume(context: Context) {
@@ -57,6 +95,9 @@ internal object EmbeddedTailnet {
         scope.launch {
             mutex.withLock {
                 if (userRequested) settings(app).edit { putBoolean("enabled", false) }
+                reconnectJob?.cancel()
+                reconnectJob = null
+                pendingApproval = null
                 runCatching { node?.close() }
                 node = null
                 currentStatus.value = Status.DISCONNECTED
@@ -89,20 +130,11 @@ internal object EmbeddedTailnet {
             if (pairing == null) {
                 currentStatus.value = Status.CONNECTED
             } else {
-                val connection = opened.dialPairing(pairing)
-                val socket = Socket()
-                var linked = false
-                try {
-                    socket.connect(InetSocketAddress("127.0.0.1", connection.port().toInt()), 5000)
-                    socket.getOutputStream().apply {
-                        write((connection.pass() + "\n").toByteArray(Charsets.US_ASCII))
-                        flush()
-                    }
-                    linked = BackgroundService.instance?.connectRemotePairing(
-                        socket, pairing.deviceID(), pairing.protocol().toInt(), pairing.fingerprint().hexToByteArray()
-                    ) == true
-                } finally {
-                    if (!linked) socket.close()
+                val route = Route(pairing.deviceID(), pairing.address(), pairing.protocol().toInt(), pairing.fingerprint())
+                val linked = link(opened.dialPairing(pairing), route)
+                if (linked) {
+                    if (TrustedDevices.isTrustedDevice(context, route.peer)) remember(context, route)
+                    else pendingApproval = route
                 }
                 currentStatus.value = if (linked) Status.PAIR_READY else Status.PAIR_UNAVAILABLE
             }
@@ -112,6 +144,62 @@ internal object EmbeddedTailnet {
             currentStatus.value = Status.UNAVAILABLE
         } finally {
             if (node !== candidate) runCatching { candidate?.close() }
+            if (node != null) watchRoutes(context)
+        }
+    }
+
+    private fun watchRoutes(context: Context) {
+        if (reconnectJob?.isActive == true || settings(context).all.keys.none { it.startsWith("remote_route.") }) return
+        reconnectJob = scope.launch {
+            while (mutex.withLock { reconnectKnownPeers(context) }) {
+                delay(10_000)
+            }
+        }
+    }
+
+    private fun remember(context: Context, route: Route) {
+        settings(context).edit { putString(route.preferenceKey, route.encode()) }
+        watchRoutes(context)
+    }
+
+    private fun reconnectKnownPeers(context: Context): Boolean {
+        val opened = node ?: return false
+        val prefs = settings(context)
+        val trusted = TrustedDevices.getAllTrustedDevices(context).toSet()
+        var hasSavedPeer = false
+        for ((key, value) in prefs.all) {
+            if (!key.startsWith("remote_route.") || value !is String) continue
+            val peer = key.removePrefix("remote_route.")
+            if (peer !in trusted) {
+                prefs.edit { remove(key) }
+                continue
+            }
+            hasSavedPeer = true
+            if (KdeConnect.getInstance().getDevice(peer)?.isReachable == true) continue
+            runCatching {
+                val saved = JSONObject(value)
+                val route = Route(peer, saved.getString("address"), saved.getInt("protocol"), saved.getString("fingerprint"))
+                link(opened.dialReconnect(route.address), route)
+            }
+        }
+        return hasSavedPeer
+    }
+
+    private fun link(connection: Endpoint, route: Route): Boolean {
+        val socket = Socket()
+        var linked = false
+        try {
+            socket.connect(InetSocketAddress("127.0.0.1", connection.port().toInt()), 5000)
+            socket.getOutputStream().apply {
+                write((connection.pass() + "\n").toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+            linked = BackgroundService.instance?.connectRemotePairing(
+                socket, route.peer, route.protocol, route.fingerprint.hexToByteArray()
+            ) == true
+            return linked
+        } finally {
+            if (!linked) socket.close()
         }
     }
 

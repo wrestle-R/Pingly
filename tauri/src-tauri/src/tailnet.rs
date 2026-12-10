@@ -15,6 +15,7 @@ pub enum Action {
     Connect,
     Pause,
     Invite,
+    ClearRoute,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -60,7 +61,19 @@ impl Tailnet {
 
     pub fn resume(&self) {
         if self.root.join("enrollment.db").is_file() {
+            for _ in 0..12 {
+                if crate::service::pairing_identity().is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
             let _ = self.request(Action::Resume, "");
+        }
+    }
+
+    pub fn clear_route(&self) {
+        if self.root.join("enrollment.db").is_file() {
+            let _ = self.request(Action::ClearRoute, "");
         }
     }
 
@@ -112,10 +125,10 @@ impl Tailnet {
             *state = Some(self.start()?);
         }
         let helper = state.as_mut().ok_or(ERROR)?;
-        let identity = if matches!(action, Action::Invite) {
-            Some(crate::service::pairing_identity()?)
-        } else {
-            None
+        let identity = match action {
+            Action::Invite => Some(crate::service::pairing_identity()?),
+            Action::Connect | Action::Resume => crate::service::pairing_identity().ok(),
+            _ => None,
         };
         let request = serde_json::json!({"action": action, "code": code, "identity": identity});
         let result = (|| -> Result<Reply, String> {

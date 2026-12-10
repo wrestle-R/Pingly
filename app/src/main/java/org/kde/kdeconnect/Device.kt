@@ -224,6 +224,7 @@ class Device : PacketReceiver {
 
                 // Store as trusted device
                 TrustedDevices.addTrustedDevice(context, deviceInfo.id)
+                org.kde.kdeconnect.pingora.EmbeddedTailnet.pairingFinished(context, deviceInfo.id, approved = true)
 
                 try {
                     reloadPluginsFromSettings()
@@ -235,6 +236,7 @@ class Device : PacketReceiver {
             }
 
             override fun pairingFailed(error: String) {
+                org.kde.kdeconnect.pingora.EmbeddedTailnet.pairingFinished(context, deviceInfo.id, approved = false)
                 hidePairingNotification()
                 pairingCallbacks.forEach { it.pairingFailed(error) }
             }
@@ -243,6 +245,7 @@ class Device : PacketReceiver {
                 assert(device == this@Device)
                 Log.i("Device", "unpaired, removing from trusted devices list")
                 TrustedDevices.removeTrustedDevice(context, deviceInfo.id)
+                org.kde.kdeconnect.pingora.EmbeddedTailnet.forgetPeer(context, deviceInfo.id)
 
                 notifyPluginsOfDeviceUnpaired(context, deviceInfo.id)
 

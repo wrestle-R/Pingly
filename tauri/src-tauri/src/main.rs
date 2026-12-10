@@ -152,16 +152,32 @@ async fn pairing(
     .map_err(|_| "Could not complete pairing action")?
 }
 #[tauri::command]
-async fn start_lan(state: State<'_, Arc<service::NativeService>>) -> Result<(), String> {
+async fn start_lan(
+    state: State<'_, Arc<service::NativeService>>,
+    tailnet: State<'_, Arc<tailnet::Tailnet>>,
+) -> Result<(), String> {
     let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || state.start())
+    let tailnet = Arc::clone(tailnet.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.start()?;
+        std::thread::spawn(move || tailnet.resume());
+        Ok(())
+    })
         .await
         .map_err(|_| "Could not start LAN service")?
 }
 #[tauri::command]
-async fn stop_lan(state: State<'_, Arc<service::NativeService>>) -> Result<(), String> {
+async fn stop_lan(
+    state: State<'_, Arc<service::NativeService>>,
+    tailnet: State<'_, Arc<tailnet::Tailnet>>,
+) -> Result<(), String> {
     let state = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || state.stop())
+    let tailnet = Arc::clone(tailnet.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.stop()?;
+        tailnet.clear_route();
+        Ok(())
+    })
         .await
         .map_err(|_| "Could not stop LAN service")?
 }

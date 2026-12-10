@@ -75,11 +75,15 @@ func handle(ctx context.Context, instance *node.Node, req request) response {
 		status, err = instance.Status(ctx)
 		if err == nil && status.Enabled {
 			_, err = instance.Connect(ctx, "")
+		} else {
+			req.Identity = nil
 		}
 	case "connect":
 		_, err = instance.Connect(ctx, req.Code)
 	case "pause":
 		err = instance.Pause()
+	case "clear_route":
+		err = instance.SetTrustedPort(0)
 	case "invite":
 		if req.Identity == nil {
 			err = errors.New("the local pairing service is unavailable")
@@ -88,6 +92,9 @@ func handle(ctx context.Context, instance *node.Node, req request) response {
 		}
 	default:
 		err = errors.New("unsupported Tailscale action")
+	}
+	if err == nil && req.Identity != nil && (req.Action == "connect" || req.Action == "resume") {
+		err = instance.SetTrustedPort(req.Identity.TrustedPort)
 	}
 	statusCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
