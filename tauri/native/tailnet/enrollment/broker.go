@@ -239,7 +239,7 @@ func (b *Broker) redeemInvite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, Redemption{AuthKey: record.AuthKey, DeviceToken: record.DeviceToken})
+	writeJSON(w, http.StatusOK, Redemption{AuthKey: record.AuthKey, DeviceToken: record.DeviceToken, CanInvite: record.CanInvite})
 }
 
 func (b *Broker) confirmEnrollment(w http.ResponseWriter, r *http.Request) {

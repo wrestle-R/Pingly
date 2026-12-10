@@ -28,11 +28,10 @@ func testBroker(t *testing.T, file, admin string, issuer KeyIssuer) (*Broker, *C
 		server.Close()
 		broker.Close()
 	})
-	client, err := NewClient(server.URL)
+	client, err := NewClient(server.URL, server.Certificate().Raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.http.Transport = server.Client().Transport
 	return broker, client
 }
 
@@ -67,14 +66,15 @@ func TestInvitesEnrollOnceAndOnlyTheOwnerCanInvite(t *testing.T) {
 	_, err := client.Invite(ctx, NewAdminToken())
 	expectStatus(t, err, http.StatusForbidden)
 	first := newInvite(t, client, admin)
-	code, err := first.SetupCode(client.origin)
+	code, err := first.SetupCode(client.origin, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	origin, invite, err := ParseSetupCode(code)
-	if err != nil || origin != client.origin || invite != first.Code {
+	setup, err := ParseSetupCode(code)
+	if err != nil || setup.Origin != client.origin || setup.Invite != first.Code {
 		t.Fatal("setup code did not preserve broker origin and invite")
 	}
+	invite := setup.Invite
 	claim := NewClaim()
 	grant, err := client.Redeem(ctx, invite, claim)
 	if err != nil {

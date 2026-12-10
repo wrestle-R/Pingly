@@ -3,6 +3,7 @@ package enrollment
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,13 @@ type Invitation struct {
 type Redemption struct {
 	AuthKey     string `json:"auth_key"`
 	DeviceToken string `json:"device_token"`
+	CanInvite   bool   `json:"can_invite"`
+}
+
+type Setup struct {
+	Origin string
+	Invite string
+	Root   []byte
 }
 
 func secret() string {
@@ -46,32 +54,49 @@ func validSecret(value string) bool {
 
 // Setup codes contain only the HTTPS enrollment origin and an expiring invite.
 // They are entered or scanned in Pingly and are never sent as URL parameters.
-func (i Invitation) SetupCode(origin string) (string, error) {
+func (i Invitation) SetupCode(origin string, root []byte) (string, error) {
 	parsed, err := enrollmentOrigin(origin)
-	if err != nil || !validSecret(i.Code) {
+	if err != nil || !validSecret(i.Code) || len(root) > 2048 {
 		return "", errors.New("invalid enrollment invite")
 	}
-	return "pingly1." + base64.RawURLEncoding.EncodeToString([]byte(parsed.String())) + "." + i.Code, nil
+	code := "pingly1." + base64.RawURLEncoding.EncodeToString([]byte(parsed.String())) + "." + i.Code
+	if len(root) != 0 {
+		if _, err := x509.ParseCertificate(root); err != nil {
+			return "", errors.New("invalid enrollment trust root")
+		}
+		code += "." + base64.RawURLEncoding.EncodeToString(root)
+	}
+	return code, nil
 }
 
-func ParseSetupCode(value string) (origin string, invite string, err error) {
-	if len(value) > 1024 {
-		return "", "", errors.New("invalid enrollment invite")
+func ParseSetupCode(value string) (Setup, error) {
+	if len(value) > 4096 {
+		return Setup{}, errors.New("invalid enrollment invite")
 	}
-	version, encoded, ok := strings.Cut(strings.TrimSpace(value), ".")
-	address, invite, complete := strings.Cut(encoded, ".")
-	if !ok || !complete || version != "pingly1" || !validSecret(invite) {
-		return "", "", errors.New("invalid enrollment invite")
+	fields := strings.Split(strings.TrimSpace(value), ".")
+	if len(fields) < 3 || len(fields) > 4 || fields[0] != "pingly1" || !validSecret(fields[2]) {
+		return Setup{}, errors.New("invalid enrollment invite")
 	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(address)
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(fields[1])
 	if err != nil {
-		return "", "", errors.New("invalid enrollment invite")
+		return Setup{}, errors.New("invalid enrollment invite")
 	}
 	parsed, err := enrollmentOrigin(string(decoded))
 	if err != nil {
-		return "", "", err
+		return Setup{}, err
 	}
-	return parsed.String(), invite, nil
+	setup := Setup{Origin: parsed.String(), Invite: fields[2]}
+	if len(fields) == 4 {
+		root, err := base64.RawURLEncoding.Strict().DecodeString(fields[3])
+		if err != nil || len(root) > 2048 {
+			return Setup{}, errors.New("invalid enrollment trust root")
+		}
+		if _, err := x509.ParseCertificate(root); err != nil {
+			return Setup{}, errors.New("invalid enrollment trust root")
+		}
+		setup.Root = root
+	}
+	return setup, nil
 }
 
 func enrollmentOrigin(value string) (*url.URL, error) {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -90,13 +91,26 @@ func serve(args []string) error {
 func bootstrap(args []string) error {
 	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	origin := flags.String("origin", "", "HTTPS enrollment service origin")
+	ca := flags.String("ca", "", "optional private CA certificate in PEM format")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("bootstrap takes only the -origin option")
+		return errors.New("bootstrap takes only the -origin and optional -ca options")
 	}
-	client, err := enrollment.NewClient(*origin)
+	var root []byte
+	if *ca != "" {
+		data, err := os.ReadFile(*ca)
+		if err != nil {
+			return err
+		}
+		block, _ := pem.Decode(data)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return errors.New("invalid enrollment CA certificate")
+		}
+		root = block.Bytes
+	}
+	client, err := enrollment.NewClient(*origin, root)
 	if err != nil {
 		return err
 	}
@@ -111,7 +125,7 @@ func bootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
-	code, err := invitation.SetupCode(*origin)
+	code, err := invitation.SetupCode(*origin, root)
 	if err != nil {
 		return err
 	}

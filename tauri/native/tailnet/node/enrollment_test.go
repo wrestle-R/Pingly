@@ -4,10 +4,8 @@ package node
 
 import (
 	"context"
-	"encoding/pem"
 	"errors"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -49,12 +47,8 @@ func TestInviteEnrollsAndRestartsAnEmbeddedNode(t *testing.T) {
 	t.Cleanup(func() { broker.Close() })
 	service := httptest.NewTLSServer(broker.Handler())
 	t.Cleanup(service.Close)
-	ca := filepath.Join(t.TempDir(), "broker-test-ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: service.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SSL_CERT_FILE", ca)
-	client, err := enrollment.NewClient(service.URL)
+	root := service.Certificate().Raw
+	client, err := enrollment.NewClient(service.URL, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +58,7 @@ func TestInviteEnrollsAndRestartsAnEmbeddedNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupCode, err := invitation.SetupCode(service.URL)
+	setupCode, err := invitation.SetupCode(service.URL, root)
 	if err != nil {
 		t.Fatal(err)
 	}

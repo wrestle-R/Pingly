@@ -3,6 +3,8 @@ package enrollment
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,17 +18,31 @@ type Client struct {
 	http   *http.Client
 }
 
-func NewClient(origin string) (*Client, error) {
+func NewClient(origin string, root []byte) (*Client, error) {
 	parsed, err := enrollmentOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{origin: parsed.String(), http: &http.Client{
+	client := &http.Client{
 		Timeout: 15 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}}, nil
+	}
+	if len(root) != 0 {
+		cert, err := x509.ParseCertificate(root)
+		if err != nil {
+			return nil, errors.New("invalid enrollment trust root")
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(cert)
+		client.Transport = &http.Transport{
+			TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: 5 * time.Second,
+			DisableKeepAlives:   true,
+		}
+	}
+	return &Client{origin: parsed.String(), http: client}, nil
 }
 
 // NewClaim creates the device's retry proof. Persist it before redeeming an

@@ -53,7 +53,7 @@ internal fun Fragment.showTailnetSetup() {
             EmbeddedTailnet.stop(context, userRequested = true)
         } else {
             val code = field.text?.toString().orEmpty()
-            if (code.length > 1024) {
+            if (code.length > 4096) {
                 input.error = getString(R.string.pingly_tailnet_invalid_code)
             } else {
                 input.error = null

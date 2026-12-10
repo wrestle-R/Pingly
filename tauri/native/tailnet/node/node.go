@@ -41,10 +41,20 @@ type Node struct {
 
 type state struct {
 	Origin      string `json:"origin"`
+	Root        []byte `json:"root,omitempty"`
 	Invite      string `json:"invite,omitempty"`
 	Claim       string `json:"claim,omitempty"`
 	AuthKey     string `json:"auth_key,omitempty"`
 	DeviceToken string `json:"device_token,omitempty"`
+	CanInvite   bool   `json:"can_invite,omitempty"`
+	Enabled     bool   `json:"enabled,omitempty"`
+}
+
+type Status struct {
+	Configured bool `json:"configured"`
+	Connected  bool `json:"connected"`
+	CanInvite  bool `json:"can_invite"`
+	Enabled    bool `json:"enabled"`
 }
 
 func Open(dir, name string) (*Node, error) {
@@ -69,13 +79,30 @@ func Open(dir, name string) (*Node, error) {
 }
 
 func (n *Node) Configured() (bool, error) {
+	status, err := n.Status(context.Background())
+	return status.Configured, err
+}
+
+func (n *Node) Status(ctx context.Context) (Status, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.db == nil {
-		return false, errors.New("Pingly node is closed")
+		return Status{}, errors.New("Pingly node is closed")
 	}
 	current, err := n.readState()
-	return current.Origin != "", err
+	if err != nil {
+		return Status{}, err
+	}
+	status := Status{Configured: current.Origin != "", Enabled: current.Enabled}
+	if n.server != nil {
+		if client, err := n.server.LocalClient(); err == nil {
+			if backend, err := client.StatusWithoutPeers(ctx); err == nil {
+				status.Connected = backend.BackendState == ipn.Running.String() && len(backend.TailscaleIPs) != 0
+			}
+		}
+	}
+	status.CanInvite = status.Connected && current.CanInvite
+	return status, nil
 }
 
 // Connect redeems a setup code or resumes a previously configured node. It
@@ -98,18 +125,18 @@ func (n *Node) Connect(ctx context.Context, setupCode string) (netip.Addr, error
 		return netip.Addr{}, err
 	}
 	if setupCode != "" {
-		origin, invite, err := enrollment.ParseSetupCode(setupCode)
+		setup, err := enrollment.ParseSetupCode(setupCode)
 		if err != nil {
 			return netip.Addr{}, err
 		}
 		if current.DeviceToken != "" && current.Invite == "" {
 			return netip.Addr{}, errors.New("Pingly already has an enrolled tailnet")
 		}
-		if current.Origin != origin || current.Invite != invite {
+		if current.Origin != setup.Origin || current.Invite != setup.Invite {
 			if current.DeviceToken != "" {
 				return netip.Addr{}, errors.New("finish or remove the current enrollment first")
 			}
-			current = state{Origin: origin, Invite: invite, Claim: enrollment.NewClaim()}
+			current = state{Origin: setup.Origin, Root: setup.Root, Invite: setup.Invite, Claim: enrollment.NewClaim()}
 			if err := n.writeState(current); err != nil {
 				return netip.Addr{}, err
 			}
@@ -118,7 +145,7 @@ func (n *Node) Connect(ctx context.Context, setupCode string) (netip.Addr, error
 	if current.Origin == "" {
 		return netip.Addr{}, errors.New("a Pingly setup code is required")
 	}
-	client, err := enrollment.NewClient(current.Origin)
+	client, err := enrollment.NewClient(current.Origin, current.Root)
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -128,6 +155,7 @@ func (n *Node) Connect(ctx context.Context, setupCode string) (netip.Addr, error
 			return netip.Addr{}, err
 		}
 		current.AuthKey, current.DeviceToken = grant.AuthKey, grant.DeviceToken
+		current.CanInvite = grant.CanInvite
 		if err := n.writeState(current); err != nil {
 			return netip.Addr{}, err
 		}
@@ -161,12 +189,35 @@ func (n *Node) Connect(ctx context.Context, setupCode string) (netip.Addr, error
 			return netip.Addr{}, err
 		}
 		current.Invite, current.Claim = "", ""
-		if err := n.writeState(current); err != nil {
-			return netip.Addr{}, err
-		}
+	}
+	current.Enabled = true
+	if err := n.writeState(current); err != nil {
+		return netip.Addr{}, err
 	}
 	n.server, n.address = server, address
 	return address, nil
+}
+
+func (n *Node) Pause() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.db == nil {
+		return errors.New("Pingly node is closed")
+	}
+	current, err := n.readState()
+	if err != nil {
+		return err
+	}
+	current.Enabled = false
+	if err := n.writeState(current); err != nil {
+		return err
+	}
+	if n.server != nil {
+		err = n.server.Close()
+		n.server = nil
+		n.address = netip.Addr{}
+	}
+	return err
 }
 
 func (n *Node) Invite(ctx context.Context) (string, error) {
@@ -179,7 +230,7 @@ func (n *Node) Invite(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	client, err := enrollment.NewClient(current.Origin)
+	client, err := enrollment.NewClient(current.Origin, current.Root)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +238,7 @@ func (n *Node) Invite(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return invitation.SetupCode(current.Origin)
+	return invitation.SetupCode(current.Origin, current.Root)
 }
 
 func (n *Node) Close() error {
