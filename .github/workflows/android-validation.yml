@@ -81,10 +81,15 @@ jobs:
           retention-days: 7
 
   embedded-setup-emulator:
+    name: Embedded setup on Android API ${{ matrix.api }}
     if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
     needs: android
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +115,7 @@ jobs:
           sudo chmod 660 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 36
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           disable-animations: true

@@ -53,7 +53,14 @@ def start():
 def submit_code(code):
     tap(find_node(text="Tailscale setup"))
     tap(find_node(widget="android.widget.EditText"))
-    adb("shell", "input", "text", code)
+    try:
+        for start in range(0, len(code), 96):
+            adb("shell", "input", "text", code[start:start + 96])
+    except subprocess.CalledProcessError:
+        raise RuntimeError("The emulator could not enter the synthetic setup code") from None
+    typed = find_node(widget="android.widget.EditText").get("text", "")
+    if typed != code and (len(typed) != len(code) or set(typed) != {"•"}):
+        raise RuntimeError("The Android setup field did not receive the complete code")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap(find_node(text="Connect", widget="android.widget.Button"))
 
@@ -98,7 +105,10 @@ def verify_enrollment(apk, fixture):
                     raise RuntimeError("The fixture did not observe exactly one enrollment")
             finally:
                 if control.poll() is None:
-                    control.terminate()
+                    try:
+                        control.communicate(b"0", timeout=5)
+                    except subprocess.TimeoutExpired:
+                        control.terminate()
                 for port in ports:
                     adb("reverse", "--remove", f"tcp:{port}")
     print("Pingly enrolled and reconnected after a process restart, using only one auth key.")
