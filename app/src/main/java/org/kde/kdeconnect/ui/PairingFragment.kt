@@ -168,6 +168,7 @@ class PairingFragment : BaseFragment<DevicesListBinding>() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 updatePermissionsHeader()
+                BackgroundService.instance?.updateForegroundNotification()
                 KdeConnect.getInstance().reloadAllDevicePlugins()
             }
         }
@@ -183,6 +184,7 @@ class PairingFragment : BaseFragment<DevicesListBinding>() {
     private val appSettingsLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             updatePermissionsHeader()
+            BackgroundService.instance?.updateForegroundNotification()
         }
 
     private fun openAppDetailsSettings() {

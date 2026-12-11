@@ -24,11 +24,15 @@ def adb(*args):
     ).stdout
 
 
-def find_node(*, text=None, widget=None):
+def find_node(*, text=None, widget=None, permission_button=False):
     for _ in range(12):
         dump = adb("shell", "uiautomator", "dump", DUMP)
         if "dumped to" in dump:
             for node in ET.fromstring(adb("exec-out", "cat", DUMP)).iter("node"):
+                if permission_button:
+                    if node.get("resource-id", "").endswith(":id/permission_allow_button"):
+                        return node
+                    continue
                 if node.get("package") != PACKAGE:
                     continue
                 if text is not None and node.get("text", "").casefold() != text.casefold():
@@ -36,7 +40,7 @@ def find_node(*, text=None, widget=None):
                 if widget is None or node.get("class") == widget:
                     return node
         time.sleep(0.5)
-    raise RuntimeError(f"Pingly did not show {text or widget}")
+    raise RuntimeError(f"Pingly did not show {text or widget or 'the permission prompt'}")
 
 
 def tap(node):
@@ -66,8 +70,18 @@ def submit_code(code):
 
 
 def verify_invalid_code(apk):
-    adb("install", "-g", str(apk))
+    adb("install", str(apk))
     start()
+    tap(find_node(text="Enable notifications"))
+    tap(find_node(permission_button=True))
+    for _ in range(12):
+        dump = adb("shell", "dumpsys", "notification")
+        if re.search(rf"NotificationRecord\([^\n]*\bpkg={re.escape(PACKAGE)}\s+[^\n]*\bid=1\s", dump):
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Granting notification permission did not show the connection indicator")
+    print("Granting notification permission showed the connection indicator without relaunching Pingly.")
     submit_code("invalid-pingly-qa-code")
     find_node(text="Could not connect. Try again, or ask for a new setup code.")
     print("Fresh APK opened Pingly's Tailscale setup and rejected an invalid code inside Pingly.")
