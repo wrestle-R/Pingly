@@ -2,6 +2,7 @@
 """Approve Pingly's synthetic notification test through the normal Mac prompt."""
 
 from pathlib import Path
+from contextlib import suppress
 import importlib.util
 import os
 import signal
@@ -11,45 +12,51 @@ import tempfile
 import time
 
 
-ALLOW = '''
-tell application "System Events"
-  repeat with processName in {"UserNotificationCenter", "UserNotificationCenterAgent", "NotificationCenter", "CoreServicesUIAgent", "Pingly", "pingora-desktop"}
-    if exists application process (processName as text) then
-      tell application process (processName as text)
-        repeat with candidate in windows
-          try
-            set elements to entire contents of candidate
-            set pinglyPrompt to false
-            repeat with element in elements
-              if role of element is "AXStaticText" then
-                if (value of element as text) contains "Pingly" then set pinglyPrompt to true
-              end if
-            end repeat
-            if pinglyPrompt then
-              repeat with element in elements
-                if role of element is "AXButton" and name of element is "Allow" then
-                  click element
-                  return "Allowed the Pingly notification prompt"
-                end if
-              end repeat
-            end if
-          end try
-        end repeat
-      end tell
-    end if
-  end repeat
-end tell
-'''
-
-ACCESSIBILITY = '''
+ALLOW = r'''
 import AppKit
 import ApplicationServices
+func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
+}
+func descendants(_ root: AXUIElement, _ depth: Int = 0) -> [AXUIElement] {
+    if depth > 14 { return [] }
+    let children = attribute(root, kAXChildrenAttribute as CFString) as? [AXUIElement] ?? []
+    return [root] + children.prefix(100).flatMap { descendants($0, depth + 1) }
+}
+func label(_ element: AXUIElement) -> String {
+    return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+        attribute(element, $0 as CFString) as? String
+    }.joined(separator: " ")
+}
 print("Native accessibility access: \(AXIsProcessTrusted())")
-exit(AXIsProcessTrusted() ? 0 : 2)
+guard AXIsProcessTrusted() else { exit(2) }
+for process in NSWorkspace.shared.runningApplications {
+    let name = process.localizedName ?? ""
+    guard name.contains("Notification") || name == "Pingly" || name == "pingora-desktop" else { continue }
+    let root = AXUIElementCreateApplication(process.processIdentifier)
+    AXUIElementSetMessagingTimeout(root, 1)
+    for window in attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? [] {
+        let elements = descendants(window)
+        guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
+        for element in elements {
+            let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
+            if role == kAXButtonRole && label(element).split(separator: " ").contains("Allow") {
+                if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                    print("Allowed the Pingly notification prompt")
+                    exit(0)
+                }
+            }
+        }
+        if CommandLine.arguments.contains("--diagnose") {
+            print("Pingly window in \(name): " + elements.map { label($0) }.filter { !$0.isEmpty }.joined(separator: " | "))
+        }
+    }
+}
 '''
 
 
-def probe_delivery(binary):
+def probe_delivery(binary, automation):
     last_error = ""
     with subprocess.Popen([str(binary), "--probe-notification-delivery"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as probe:
@@ -57,8 +64,10 @@ def probe_delivery(binary):
             deadline = time.monotonic() + 90
             while probe.poll() is None and time.monotonic() < deadline:
                 try:
-                    result = subprocess.run(["/usr/bin/osascript", "-e", ALLOW],
+                    result = subprocess.run([str(automation)],
                                             capture_output=True, text=True, timeout=10)
+                    if "Allowed the Pingly" in result.stdout:
+                        print(result.stdout.strip(), flush=True)
                     if result.returncode:
                         last_error = result.stderr.strip()
                 except subprocess.TimeoutExpired:
@@ -87,25 +96,31 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pingly-notification-") as temporary, subprocess.Popen(
         [str(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     ) as gui:
+        automation = Path(temporary) / "allow-pingly"
         try:
             subprocess.run([
                 "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
                 "-f", str(binary.parents[2]),
             ], check=True, timeout=20)
             access = Path(temporary) / "accessibility.swift"
-            access.write_text(ACCESSIBILITY)
+            access.write_text(ALLOW)
+            subprocess.run(["/usr/bin/swiftc", str(access), "-o", str(automation)], check=True, timeout=60)
             # Report the runner's automation permission independently of the
             # application's notification permission. Do not change TCC grants.
-            subprocess.run(["/usr/bin/swift", str(access)], check=False, timeout=60)
+            subprocess.run([str(automation)], check=False, timeout=10)
             source = Path(temporary) / "foreground.swift"
             source.write_text(window.MAC_PROBE.replace("{ exit(0) }", "{ NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]); exit(0) }"))
             subprocess.run(["/usr/bin/swift", str(source), str(gui.pid)], check=True, timeout=60)
-            probe_delivery(binary)
+            probe_delivery(binary, automation)
         except Exception as failure:
             destination = Path(os.environ.get("RUNNER_TEMP", temporary))
             subprocess.run(["/usr/sbin/screencapture", "-x", str(destination / "pingly-mac-notification.png")],
                            capture_output=True, timeout=10)
-            (destination / "pingly-mac-notification.txt").write_text(str(failure))
+            detail = None
+            if automation.exists():
+                with suppress(subprocess.TimeoutExpired):
+                    detail = subprocess.run([str(automation), "--diagnose"], capture_output=True, text=True, timeout=15)
+            (destination / "pingly-mac-notification.txt").write_text(str(failure) + ("\n" + detail.stdout + detail.stderr if detail else ""))
             events = subprocess.run([
                 "/usr/bin/log", "show", "--last", "3m", "--style", "compact",
                 "--predicate", 'process == "usernoted" OR process == "tccd"',
