@@ -8,6 +8,7 @@ on:
       - '.github/workflows/desktop-android-validation.yml'
       - 'docs/releases/tools/test-android-native.py'
       - 'docs/releases/tools/run-hosted-android.py'
+      - 'docs/releases/tools/mount-macos-image.py'
 
 permissions:
   contents: read
@@ -85,7 +86,7 @@ jobs:
         run: |
           image="$RUNNER_TEMP/pingly-desktop/Pingly-macos-x86_64.dmg"
           mount="$RUNNER_TEMP/pingly-mounted"
-          hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount"
+          python3 docs/releases/tools/mount-macos-image.py "$image" "$mount"
           echo "PINGLY_TEST_DAEMON=$mount/Pingly.app/Contents/Helpers/kdeconnectd" >> "$GITHUB_ENV"
           echo "PINGLY_TEST_FIXTURE=$RUNNER_TEMP/pingly-android-fixture" >> "$GITHUB_ENV"
           (cd tauri/native/tailnet && CGO_ENABLED=0 go test -c -mod=readonly -tags ts_omit_logtail -o "$RUNNER_TEMP/pingly-android-fixture" ./node)
