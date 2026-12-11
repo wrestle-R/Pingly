@@ -35,14 +35,37 @@ guard AXIsProcessTrusted() else { exit(2) }
 for process in NSWorkspace.shared.runningApplications {
     let name = process.localizedName ?? ""
     guard ["Notification Center", "NotificationCenter", "UserNotificationCenter",
-           "UserNotificationCenterAgent", "Pingly", "pingora-desktop"].contains(name) else { continue }
+           "UserNotificationCenterAgent", "Pingly", "pingora-desktop", "System Settings"].contains(name) else { continue }
+    let command = CommandLine.arguments.count == 3 ? CommandLine.arguments[1] : ""
+    if (command == "--press" || command == "--expect") && name != "Pingly" && name != "pingora-desktop" { continue }
     let root = AXUIElementCreateApplication(process.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 1)
     let windows = attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
     // Popup menus are children of the application accessibility root and may
     // be absent from AXWindows. Inspect them before reopening Options.
-    for window in [root] + windows {
+    for window in (name == "System Settings" ? windows : [root] + windows) {
         let elements = descendants(window)
+        if name == "System Settings" && !CommandLine.arguments.contains("--diagnose") {
+            // Only touch the normal Notifications pane for this test app.
+            guard elements.contains(where: { label($0).contains("Notifications") }),
+                  elements.contains(where: { label($0).trimmingCharacters(in: .whitespacesAndNewlines) == "Pingly" }) else { continue }
+            for element in elements {
+                let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+                    (attribute(element, $0 as CFString) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if names.contains("Allow notifications") || names.contains("Allow Notifications") {
+                    if (attribute(element, kAXValueAttribute as CFString) as? NSNumber)?.intValue == 0,
+                       AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                        print("Enabled Pingly notifications through System Settings")
+                        exit(0)
+                    }
+                }
+            }
+            for element in elements where label(element).trimmingCharacters(in: .whitespacesAndNewlines) == "Pingly" {
+                if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { exit(0) }
+            }
+            continue
+        }
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
         if CommandLine.arguments.count == 3 && (CommandLine.arguments[1] == "--press" || CommandLine.arguments[1] == "--expect") && (name == "Pingly" || name == "pingora-desktop") {
             let wanted = CommandLine.arguments[2]
@@ -57,6 +80,15 @@ for process in NSWorkspace.shared.runningApplications {
                 }
             }
             continue
+        }
+        if name.contains("Notification") && !CommandLine.arguments.contains("--diagnose") {
+            for element in elements {
+                let title = attribute(element, kAXTitleAttribute as CFString) as? String ?? ""
+                if title == "Notification Settings…" && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                    print("Opened Pingly's notification settings")
+                    exit(0)
+                }
+            }
         }
         for element in elements {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
@@ -101,7 +133,8 @@ for process in NSWorkspace.shared.runningApplications {
         if CommandLine.arguments.contains("--diagnose") {
             print("Pingly window in \(name): " + elements.map {
                 let role = attribute($0, kAXRoleAttribute as CFString) as? String ?? ""
-                return role + ":" + label($0)
+                let value = attribute($0, kAXValueAttribute as CFString) as? NSNumber
+                return role + ":" + label($0) + (value.map { " [value:\($0)]" } ?? "")
             }.joined(separator: " | "))
         }
     }
