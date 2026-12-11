@@ -107,6 +107,8 @@ jobs:
         if: always()
         with:
           name: desktop-android-${{ matrix.os }}-diagnostics
-          path: ${{ runner.temp }}/pingly-emulator.log
+          path: |
+            ${{ runner.temp }}/pingly-emulator.log
+            ${{ runner.temp }}/pingly-android-crash.log
           if-no-files-found: ignore
           retention-days: 7

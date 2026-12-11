@@ -51,7 +51,7 @@ def tap(node):
 def start():
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{ACTIVITY}")
     if "Status: ok" not in launch:
-        raise RuntimeError("Pingly did not launch")
+        raise RuntimeError("Pingly did not launch: " + launch.strip())
 
 
 def submit_code(code):

@@ -58,9 +58,15 @@ def main():
             subprocess.run([str(adb), "shell", "wm", "dismiss-keyguard"], env=env, check=True, timeout=20)
             for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
                 subprocess.run([str(adb), "shell", "settings", "put", "global", key, "0"], env=env, check=True, timeout=20)
-            subprocess.run([sys.executable, str(Path(__file__).with_name("test-android-native.py")),
-                            "--daemon", str(args.daemon), "--fixture", str(args.fixture),
-                            "--apk-directory", str(args.apk_directory)], env=env, check=True, timeout=720)
+            try:
+                subprocess.run([sys.executable, str(Path(__file__).with_name("test-android-native.py")),
+                                "--daemon", str(args.daemon), "--fixture", str(args.fixture),
+                                "--apk-directory", str(args.apk_directory)], env=env, check=True, timeout=720)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                crash = subprocess.run([str(adb), "logcat", "-d", "-s", "AndroidRuntime:E"],
+                                       env=env, capture_output=True, timeout=20)
+                (log.parent / "pingly-android-crash.log").write_bytes(crash.stdout[-32768:])
+                raise
         finally:
             try:
                 subprocess.run([str(adb), "emu", "kill"], env=env, capture_output=True, timeout=15)
