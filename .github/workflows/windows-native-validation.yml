@@ -45,7 +45,7 @@ jobs:
           foreach ($source in $sources) {
             $recipe = "$checkout/blueprints/craft/$($source.Package)/$($source.Package).py"
             $previous = 'https://invent.kde.org/packaging/' + $source.Repository + '.git|{ver}|'
-            $pinned = 'https://github.com/KDE/' + $source.Repository + '.git|{ver}|' + $source.Revision
+            $pinned = 'https://github.com/KDE/' + $source.Repository + '.git||' + $source.Revision
             $contents = Get-Content $recipe -Raw
             if (!$contents.Contains($previous)) { throw "Unexpected upstream recipe $recipe" }
             Set-Content -Path $recipe -Value $contents.Replace($previous, $pinned) -Encoding utf8

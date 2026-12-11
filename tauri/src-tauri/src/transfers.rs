@@ -2,11 +2,12 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 const MAX: u64 = 100 * 1024 * 1024;
@@ -48,6 +49,34 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 fn safe_name(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        // A normal relative path can still target a DOS device or alias another filename.
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        if name.ends_with(['.', ' '])
+            || matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            || stem
+                .strip_prefix("COM")
+                .or_else(|| stem.strip_prefix("LPT"))
+                .is_some_and(|number| {
+                    matches!(
+                        number,
+                        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            || name.contains(['<', '>', '"', '|', '?', '*'])
+        {
+            return false;
+        }
+    }
     !name.is_empty()
         && name.len() <= 240
         && name != "."
@@ -154,10 +183,11 @@ impl Transfers {
         let path = self
             .directory
             .join(format!(".pingora-{}-{}.part", std::process::id(), id));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options
             .open(&path)
             .map_err(|_| "Could not reserve transfer storage")?;
         item.file = Some(file);

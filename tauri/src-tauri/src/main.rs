@@ -7,13 +7,18 @@ use tauri::{Manager, State};
 mod calls;
 mod clipboard_image;
 mod model;
+#[cfg_attr(not(target_os = "linux"), path = "native_portable.rs")]
 mod native;
+#[cfg(target_os = "linux")]
 mod observe;
 mod runtime;
+#[cfg_attr(not(target_os = "linux"), path = "service_portable.rs")]
 mod service;
+#[cfg_attr(not(target_os = "linux"), path = "system_portable.rs")]
 mod system;
 mod tailnet;
 mod transfers;
+#[cfg(target_os = "linux")]
 mod updates;
 
 #[derive(Serialize)]
@@ -163,8 +168,8 @@ async fn start_lan(
         std::thread::spawn(move || tailnet.resume());
         Ok(())
     })
-        .await
-        .map_err(|_| "Could not start LAN service")?
+    .await
+    .map_err(|_| "Could not start LAN service")?
 }
 #[tauri::command]
 async fn stop_lan(
@@ -178,8 +183,8 @@ async fn stop_lan(
         tailnet.clear_route();
         Ok(())
     })
-        .await
-        .map_err(|_| "Could not stop LAN service")?
+    .await
+    .map_err(|_| "Could not stop LAN service")?
 }
 #[tauri::command]
 fn owns_lan(state: State<'_, Arc<service::NativeService>>) -> bool {
@@ -261,6 +266,9 @@ async fn offer_file(
 #[tauri::command]
 async fn open_received_link(url: String) -> Result<(), String> {
     runtime::validate_url(&url)?;
+    #[cfg(not(target_os = "linux"))]
+    return open::that_detached(url).map_err(|_| "Could not open link".into());
+    #[cfg(target_os = "linux")]
     tauri::async_runtime::spawn_blocking(move || {
         std::process::Command::new("/usr/bin/xdg-open")
             .arg(url)
@@ -378,6 +386,7 @@ async fn call_action(
 }
 
 #[tauri::command]
+#[cfg(target_os = "linux")]
 async fn check_updates(state: State<'_, Arc<runtime::Runtime>>) -> Result<updates::View, String> {
     let state = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || state.update_check())
@@ -385,6 +394,7 @@ async fn check_updates(state: State<'_, Arc<runtime::Runtime>>) -> Result<update
         .map_err(|_| "Could not check updates")?
 }
 #[tauri::command]
+#[cfg(target_os = "linux")]
 async fn download_update(state: State<'_, Arc<runtime::Runtime>>) -> Result<updates::View, String> {
     let state = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || state.update_download())
@@ -392,6 +402,7 @@ async fn download_update(state: State<'_, Arc<runtime::Runtime>>) -> Result<upda
         .map_err(|_| "Could not download update")?
 }
 #[tauri::command]
+#[cfg(target_os = "linux")]
 async fn install_update(
     state: State<'_, Arc<runtime::Runtime>>,
     approved: bool,
@@ -400,6 +411,24 @@ async fn install_update(
     tauri::async_runtime::spawn_blocking(move || state.update_install(approved))
         .await
         .map_err(|_| "Could not install update")?
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "linux"))]
+fn check_updates() -> Result<(), String> {
+    Err("Updates for this desktop are distributed through the Pingly installer.".into())
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "linux"))]
+fn download_update() -> Result<(), String> {
+    check_updates()
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "linux"))]
+fn install_update() -> Result<(), String> {
+    check_updates()
 }
 
 #[tauri::command]
@@ -427,6 +456,12 @@ fn main() {
             }
         }))
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if window.label() == "main" {
+                if let tauri::WindowEvent::Focused(focused) = event {
+                    system::set_focused(*focused);
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 window.hide().ok();
@@ -434,6 +469,7 @@ fn main() {
         })
         .manage(Arc::new(service::NativeService::default()))
         .setup(|app| {
+            #[cfg(target_os = "linux")]
             system::start_metrics();
             if std::env::args().any(|arg| arg == "--background") {
                 if let Some(window) = app.get_webview_window("main") {
@@ -449,14 +485,17 @@ fn main() {
                 .path()
                 .download_dir()
                 .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))?;
+            #[cfg(not(windows))]
             let data_dir = app.path().app_data_dir()?;
+            #[cfg(windows)]
+            let data_dir = app.path().app_local_data_dir()?;
             let tailnet = Arc::new(tailnet::Tailnet::open(data_dir.join("tailnet")));
             app.manage(Arc::clone(&tailnet));
             std::thread::spawn(move || tailnet.resume());
-            let runtime =
-                runtime::Runtime::open(data_dir, downloads.join("Pingly"))
-                    .map_err(std::io::Error::other)?;
+            let runtime = runtime::Runtime::open(data_dir, downloads.join("Pingly"))
+                .map_err(std::io::Error::other)?;
             runtime.set_native(native::start(Arc::clone(&runtime), app.handle().clone()));
+            #[cfg(target_os = "linux")]
             observe::start(Arc::clone(&runtime));
             app.manage(Arc::clone(&runtime));
             std::thread::spawn(move || runtime.run());

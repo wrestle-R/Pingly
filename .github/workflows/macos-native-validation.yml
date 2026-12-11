@@ -46,7 +46,7 @@ jobs:
           ):
               recipe = Path(checkout) / 'blueprints/craft' / package / (package + '.py')
               original = f'https://invent.kde.org/packaging/{repo}.git|{{ver}}|'
-              pinned = f'https://github.com/KDE/{repo}.git|{{ver}}|{revision}'
+              pinned = f'https://github.com/KDE/{repo}.git||{revision}'
               content = recipe.read_text()
               if original not in content:
                   raise SystemExit(f'Unexpected upstream recipe {recipe}')

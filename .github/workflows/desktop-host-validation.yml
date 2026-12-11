@@ -1,0 +1,47 @@
+name: Desktop application validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - qa/pingly-embedded-tailnet
+    paths:
+      - '.github/workflows/desktop-host-validation.yml'
+      - 'tauri/src-tauri/**'
+      - 'tauri/frontend/**'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/frontend/package-lock.json
+      - name: Build the webview assets
+        working-directory: tauri/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Test the desktop application on its native target
+        working-directory: tauri/src-tauri
+        run: cargo test --locked --features custom-protocol
+      - name: Build the desktop executable
+        working-directory: tauri/src-tauri
+        run: cargo build --locked --features custom-protocol

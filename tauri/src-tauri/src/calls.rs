@@ -1,15 +1,20 @@
 // SPDX-FileCopyrightText: 2026 AminBlg (PipeWire interface research in Foner)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pingly Rust adapter for the pinned Foner-discovered interfaces; no outgoing dial API.
+#[cfg(target_os = "linux")]
 use dbus::{
     arg::{PropMap, Variant},
     blocking::Connection,
     Path,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::{collections::HashMap, time::Duration};
+#[cfg(target_os = "linux")]
 const SERVICE: &str = "org.pipewire.Telephony";
+#[cfg(target_os = "linux")]
 const AG: &str = "org.pipewire.Telephony.AudioGateway1";
+#[cfg(target_os = "linux")]
 const TRANSPORT: &str = "org.pipewire.Telephony.AudioGatewayTransport1";
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -40,9 +45,11 @@ pub struct Snapshot {
     pub speaker: u8,
     pub private_hidden: bool,
 }
+#[cfg(target_os = "linux")]
 fn connect() -> Result<Connection, String> {
     Connection::new_session().map_err(|_| "Session bus unavailable".into())
 }
+#[cfg(target_os = "linux")]
 fn gateways(connection: &Connection) -> Result<Vec<Gateway>, String> {
     type Objects = HashMap<Path<'static>, HashMap<String, PropMap>>;
     let (objects,): (Objects,) = connection
@@ -70,6 +77,7 @@ fn gateways(connection: &Connection) -> Result<Vec<Gateway>, String> {
         .take(32)
         .collect())
 }
+#[cfg(target_os = "linux")]
 fn properties(connection: &Connection, path: &str, interface: &str) -> Result<PropMap, String> {
     let (props,): (PropMap,) = connection
         .with_proxy(SERVICE, path, Duration::from_secs(2))
@@ -77,6 +85,7 @@ fn properties(connection: &Connection, path: &str, interface: &str) -> Result<Pr
         .map_err(|_| "Bluetooth phone disconnected")?;
     Ok(props)
 }
+#[cfg(target_os = "linux")]
 fn current_calls(connection: &Connection, gateway: &str) -> Result<Vec<Call>, String> {
     let (calls,): (Vec<(Path<'static>, PropMap)>,) = connection
         .with_proxy(SERVICE, gateway, Duration::from_secs(2))
@@ -104,6 +113,7 @@ fn current_calls(connection: &Connection, gateway: &str) -> Result<Vec<Call>, St
         })
         .collect())
 }
+#[cfg(target_os = "linux")]
 pub fn snapshot(settings: Settings) -> Snapshot {
     let hidden = !crate::runtime::unlocked();
     let mut result = Snapshot {
@@ -164,6 +174,7 @@ pub fn snapshot(settings: Settings) -> Snapshot {
     }
     result
 }
+#[cfg(target_os = "linux")]
 pub fn validate(settings: &Settings) -> Result<(), String> {
     if !settings.enabled {
         return Ok(());
@@ -177,6 +188,7 @@ pub fn validate(settings: &Settings) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(target_os = "linux")]
 pub fn action(settings: &mut Settings, kind: &str, call: &str, volume: u8) -> Result<(), String> {
     if !settings.enabled || !crate::runtime::unlocked() {
         return Err("Enable calls and unlock the desktop first".into());
@@ -246,10 +258,38 @@ pub fn action(settings: &mut Settings, kind: &str, call: &str, volume: u8) -> Re
         _ => Err("Unsupported call action".into()),
     }
 }
+#[cfg(target_os = "linux")]
 pub fn busy(settings: &Settings) -> bool {
     settings.enabled
         && connect()
             .ok()
             .and_then(|c| current_calls(&c, &settings.gateway).ok())
             .is_some_and(|c| !c.is_empty())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn snapshot(settings: Settings) -> Snapshot {
+    Snapshot {
+        settings,
+        available: false,
+        gateways: Vec::new(),
+        calls: Vec::new(),
+        transport: "Bluetooth calls unavailable on this desktop".into(),
+        microphone: 0,
+        speaker: 0,
+        private_hidden: !crate::runtime::unlocked(),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn validate(settings: &Settings) -> Result<(), String> {
+    if settings.enabled {
+        return Err("Bluetooth calls are unavailable on this desktop.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn action(_: &mut Settings, _: &str, _: &str, _: u8) -> Result<(), String> {
+    Err("Bluetooth calls are unavailable on this desktop.".into())
 }

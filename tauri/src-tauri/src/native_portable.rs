@@ -1,0 +1,213 @@
+use crate::{model::Notice, runtime::Runtime};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        mpsc::{sync_channel, SyncSender},
+        Arc,
+    },
+};
+
+#[derive(Clone)]
+pub enum Command {
+    Notice(Notice),
+    Clipboard(bool),
+    Remove(String, String, String),
+    ClearPeer(String),
+    Ring(String, bool),
+}
+
+pub fn start(runtime: Arc<Runtime>, app: tauri::AppHandle) -> SyncSender<Command> {
+    let (sender, receiver) = sync_channel(128);
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        let Some(_com) = platform::Com::initialize() else {
+            return;
+        };
+        let mut notices: BTreeMap<(String, String), (Notice, platform::Handle)> = BTreeMap::new();
+        let mut ringing = BTreeMap::new();
+        while let Ok(command) = receiver.recv() {
+            match command {
+                Command::Notice(notice) => {
+                    let Some(reveal) = runtime.notification_visibility(&notice.peer) else {
+                        continue;
+                    };
+                    let conversation = if notice.conversation.is_empty() {
+                        &notice.source
+                    } else {
+                        &notice.conversation
+                    };
+                    let key = (notice.peer.clone(), conversation.clone());
+                    if let Some((_, handle)) = notices.remove(&key) {
+                        platform::close(&handle, &app);
+                    }
+                    if notices.len() >= 128 {
+                        if let Some(key) = notices
+                            .iter()
+                            .min_by_key(|(_, (notice, _))| notice.received)
+                            .map(|(key, _)| key.clone())
+                        {
+                            if let Some((_, handle)) = notices.remove(&key) {
+                                platform::close(&handle, &app);
+                            }
+                        }
+                    }
+                    // Native centers can retain a notification across desktop lock.
+                    let (title, body) = if reveal {
+                        (
+                            if notice.title.is_empty() {
+                                notice.sender.as_str()
+                            } else {
+                                notice.title.as_str()
+                            },
+                            notice.body.as_str(),
+                        )
+                    } else {
+                        (
+                            "New phone notification",
+                            "Open Pingly to view private content.",
+                        )
+                    };
+                    if let Some(handle) = platform::show(&app, title, body) {
+                        notices.insert(key, (notice, handle));
+                    }
+                }
+                Command::Remove(peer, source, version) => notices.retain(|_, (notice, handle)| {
+                    let remove =
+                        notice.peer == peer && notice.source == source && notice.version == version;
+                    if remove {
+                        platform::close(handle, &app);
+                    }
+                    !remove
+                }),
+                Command::ClearPeer(peer) => {
+                    notices.retain(|(id, _), (_, handle)| {
+                        if *id == peer {
+                            platform::close(handle, &app);
+                        }
+                        *id != peer
+                    });
+                }
+                Command::Clipboard(copied) => {
+                    let title = if copied {
+                        "Clipboard received"
+                    } else {
+                        "Clipboard unavailable"
+                    };
+                    platform::show(&app, title, "");
+                }
+                Command::Ring(peer, start) => {
+                    if let Some(handle) = ringing.remove(&peer) {
+                        platform::close(&handle, &app);
+                    }
+                    if start && runtime.ring_allowed(&peer) {
+                        if let Some(handle) = platform::show(
+                            &app,
+                            "Find my computer",
+                            "Your phone is looking for this computer.",
+                        ) {
+                            ringing.insert(peer, handle);
+                        }
+                    }
+                }
+            }
+        }
+        for (_, handle) in notices.into_values() {
+            platform::close(&handle, &app);
+        }
+        for handle in ringing.into_values() {
+            platform::close(&handle, &app);
+        }
+    });
+    sender
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    pub type Handle = notify_rust::NotificationHandle;
+
+    pub fn show(_: &tauri::AppHandle, title: &str, body: &str) -> Option<Handle> {
+        notify_rust::Notification::new()
+            .summary(title)
+            .body(body)
+            .show()
+            .ok()
+    }
+
+    pub fn close(handle: &Handle, _: &tauri::AppHandle) {
+        handle.close();
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tauri::Manager;
+    use windows::{
+        core::HSTRING,
+        Data::Xml::Dom::XmlDocument,
+        Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        UI::Notifications::{ToastNotification, ToastNotificationManager},
+    };
+
+    pub type Handle = HSTRING;
+    pub struct Com;
+
+    impl Com {
+        pub fn initialize() -> Option<Self> {
+            // This is a dedicated worker thread. COM is balanced on the same thread.
+            unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok()?;
+            Some(Self)
+        }
+    }
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            unsafe { RoUninitialize() };
+        }
+    }
+
+    pub fn show(app: &tauri::AppHandle, title: &str, body: &str) -> Option<Handle> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = HSTRING::from(app.config().identifier.as_str());
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tag = HSTRING::from(format!("{:08x}{:08x}", std::process::id(), sequence as u32));
+        let xml = XmlDocument::new().ok()?;
+        xml.LoadXml(&HSTRING::from("<toast><visual><binding template='ToastGeneric'><text/><text/></binding></visual></toast>")).ok()?;
+        let text_nodes = xml.GetElementsByTagName(&HSTRING::from("text")).ok()?;
+        for (index, value) in [title, body].iter().enumerate() {
+            text_nodes
+                .Item(index as u32)
+                .ok()?
+                .SetInnerText(&HSTRING::from(*value))
+                .ok()?;
+        }
+        let toast = ToastNotification::CreateToastNotification(&xml).ok()?;
+        toast.SetGroup(&HSTRING::from("Pingly")).ok()?;
+        toast.SetTag(&tag).ok()?;
+        let app = app.clone();
+        toast
+            .Activated(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                Ok(())
+            }))
+            .ok()?;
+        ToastNotificationManager::CreateToastNotifierWithId(&id)
+            .ok()?
+            .Show(&toast)
+            .ok()?;
+        Some(tag)
+    }
+
+    pub fn close(tag: &Handle, app: &tauri::AppHandle) {
+        if let Ok(history) = ToastNotificationManager::History() {
+            let _ = history.RemoveGroupedTagWithId(
+                tag,
+                &HSTRING::from("Pingly"),
+                &HSTRING::from(app.config().identifier.as_str()),
+            );
+        }
+    }
+}

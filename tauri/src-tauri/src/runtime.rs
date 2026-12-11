@@ -5,11 +5,12 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    io::Write,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -26,9 +27,7 @@ pub fn now() -> u64 {
 }
 fn random() -> Result<String, String> {
     let mut bytes = [0u8; 24];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|_| "Secure randomness unavailable")?;
+    getrandom::fill(&mut bytes).map_err(|_| "Secure randomness unavailable")?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 #[derive(Default)]
@@ -47,6 +46,7 @@ pub struct Runtime {
     store: Mutex<Store>,
     live: Mutex<Live>,
     path: PathBuf,
+    #[cfg(target_os = "linux")]
     update: Mutex<Option<crate::updates::Candidate>>,
     sequence: std::sync::atomic::AtomicU64,
     pub stop: AtomicBool,
@@ -70,6 +70,7 @@ pub struct Snapshot {
 impl Runtime {
     pub fn open(path: PathBuf, downloads: PathBuf) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&path).map_err(|_| "Could not create private app storage")?;
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
             .map_err(|_| "Could not protect app storage")?;
         let file = path.join("state.json");
@@ -91,6 +92,7 @@ impl Runtime {
             store: Mutex::new(store),
             live: Mutex::new(Live::default()),
             path: file,
+            #[cfg(target_os = "linux")]
             update: Mutex::new(None),
             sequence: std::sync::atomic::AtomicU64::new(1),
             stop: AtomicBool::new(false),
@@ -110,12 +112,14 @@ impl Runtime {
             *n = Some(sender);
         }
     }
+    #[cfg(target_os = "linux")]
     pub fn update_check(&self) -> Result<crate::updates::View, String> {
         let candidate = crate::updates::check()?;
         let view = crate::updates::view(&candidate);
         *self.update.lock().map_err(|_| "Update state busy")? = Some(candidate);
         Ok(view)
     }
+    #[cfg(target_os = "linux")]
     pub fn update_download(&self) -> Result<crate::updates::View, String> {
         let mut update = self.update.lock().map_err(|_| "Update state busy")?;
         let candidate = update.as_mut().ok_or("Check for a signed update first")?;
@@ -129,6 +133,7 @@ impl Runtime {
         )?;
         Ok(crate::updates::view(candidate))
     }
+    #[cfg(target_os = "linux")]
     pub fn update_install(&self, approved: bool) -> Result<(), String> {
         if self.busy() {
             return Err("Installation deferred while calls or transfers are active".into());
@@ -154,6 +159,7 @@ impl Runtime {
         crate::calls::action(&mut s.calls, kind, call, volume)?;
         self.save(&s)
     }
+    #[cfg(target_os = "linux")]
     pub fn busy(&self) -> bool {
         let settings = self
             .store
@@ -167,9 +173,10 @@ impl Runtime {
         let s = self.store.lock().map_err(|_| "Storage busy")?;
         let l = self.live.lock().map_err(|_| "Session busy")?;
         Ok(
-            json!({"schema":1,"app_version":env!("CARGO_PKG_VERSION"),"platform":"linux","paired_feature_sessions":l.sessions.len(),"retained_entries":s.history.len(),"pending_dismissals":s.pending_dismissals.len(),"notification_observer_available":l.observing,"native_service_available":service::paired_count().is_some(),"transport_error_count":l.errors,"sharing_paused_count":s.policies.values().filter(|p|p.paused).count(),"private_payloads_included":false}),
+            json!({"schema":1,"app_version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"paired_feature_sessions":l.sessions.len(),"retained_entries":s.history.len(),"pending_dismissals":s.pending_dismissals.len(),"notification_observer_available":l.observing,"native_service_available":service::paired_count().is_some(),"transport_error_count":l.errors,"sharing_paused_count":s.policies.values().filter(|p|p.paused).count(),"private_payloads_included":false}),
         )
     }
+    #[cfg(target_os = "linux")]
     pub fn desktop_observation_enabled(&self) -> bool {
         self.store.lock().ok().is_some_and(|s| {
             s.policies
@@ -177,6 +184,7 @@ impl Runtime {
                 .any(|p| p.allows(Feature::Notifications) && !p.desktop_apps.is_empty())
         })
     }
+    #[cfg(target_os = "linux")]
     pub fn desktop_app_selected(&self, app: &str) -> bool {
         self.store.lock().ok().is_some_and(|s| {
             s.policies.values().any(|p| {
@@ -185,11 +193,13 @@ impl Runtime {
             })
         })
     }
+    #[cfg(target_os = "linux")]
     pub fn observer_health(&self, active: bool) {
         if let Ok(mut l) = self.live.lock() {
             l.observing = active;
         }
     }
+    #[cfg(target_os = "linux")]
     pub fn desktop_notice(&self, mut notice: Notice, native_id: u32) {
         if !notice.sanitize() {
             return;
@@ -230,6 +240,7 @@ impl Runtime {
             }
         }
     }
+    #[cfg(target_os = "linux")]
     pub fn desktop_removed(&self, source: &str) {
         let item = self
             .live
@@ -280,6 +291,7 @@ impl Runtime {
             self.send(id, "notice", data).ok();
         }
     }
+    #[cfg(target_os = "linux")]
     fn desktop_dismiss(&self, data: &Value) -> &'static str {
         if !unlocked() {
             return "locked";
@@ -316,6 +328,10 @@ impl Runtime {
             "unavailable"
         }
     }
+    #[cfg(not(target_os = "linux"))]
+    fn desktop_dismiss(&self, _: &Value) -> &'static str {
+        "unavailable"
+    }
     pub fn ring_allowed(&self, id: &str) -> bool {
         self.permitted(id, Feature::Ring)
     }
@@ -327,6 +343,7 @@ impl Runtime {
                 .map(|p| p.show_locked)
         })
     }
+    #[cfg(target_os = "linux")]
     pub fn notifications_allowed(&self, id: &str) -> bool {
         self.allowed(id, Feature::Notifications)
     }
@@ -340,11 +357,11 @@ impl Runtime {
     fn save(&self, store: &Store) -> Result<(), String> {
         let bytes = serde_json::to_vec(store).map_err(|_| "Could not encode app storage")?;
         let temporary = self.path.with_extension("tmp");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
             .open(&temporary)
             .map_err(|_| "Could not save app storage")?;
         file.write_all(&bytes)
@@ -1089,11 +1106,15 @@ impl Runtime {
     pub fn run(self: Arc<Self>) {
         let mut maintenance = 0u64;
         while !self.stop.load(Ordering::Relaxed) {
+            #[cfg(target_os = "linux")]
             let mut route_changed = false;
+            #[cfg(not(target_os = "linux"))]
+            let route_changed = false;
             if now().saturating_sub(maintenance) > 30_000 {
                 maintenance = now();
-                let address = system::tailscale_address();
+                #[cfg(target_os = "linux")]
                 if let Ok(mut live) = self.live.lock() {
+                    let address = system::tailscale_address();
                     route_changed = live.tailscale_address != address;
                     live.tailscale_address = address;
                 }
@@ -1253,6 +1274,7 @@ impl Runtime {
     }
 }
 // Each supported desktop needs an observed lock adapter; an absent adapter hides content.
+#[cfg(target_os = "linux")]
 pub(crate) fn unlocked() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -1312,6 +1334,9 @@ pub(crate) fn unlocked() -> bool {
         .is_some_and(|o| o.status.success() && o.stdout == b"no\n")
 }
 
+#[cfg(not(target_os = "linux"))]
+pub(crate) use system::unlocked;
+
 pub fn validate_url(value: &str) -> Result<(), String> {
     if value.len() > 4096 || value.chars().any(char::is_control) {
         return Err("Invalid URL".into());
@@ -1323,7 +1348,7 @@ pub fn validate_url(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
@@ -1336,7 +1361,8 @@ mod tests {
 
         if std::env::var_os(HEADLESS_CHILD).is_some() {
             assert!(!crate::system::supports_clipboard_images());
-            let dir = std::env::temp_dir().join(format!("pingly-rt-headless-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("pingly-rt-headless-{}", std::process::id()));
             let runtime = Runtime::open(dir.clone(), dir.join("dl")).unwrap();
             runtime
                 .store
