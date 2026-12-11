@@ -37,7 +37,7 @@ for process in NSWorkspace.shared.runningApplications {
     guard ["Notification Center", "NotificationCenter", "UserNotificationCenter",
            "UserNotificationCenterAgent", "Pingly", "pingora-desktop", "System Settings"].contains(name) else { continue }
     let command = CommandLine.arguments.count == 3 ? CommandLine.arguments[1] : ""
-    if (command == "--press" || command == "--expect") && name != "Pingly" && name != "pingora-desktop" { continue }
+    if command == "--press" && name != "Pingly" && name != "pingora-desktop" { continue }
     let root = AXUIElementCreateApplication(process.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 1)
     let windows = attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
@@ -67,13 +67,12 @@ for process in NSWorkspace.shared.runningApplications {
             continue
         }
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
-        if CommandLine.arguments.count == 3 && (CommandLine.arguments[1] == "--press" || CommandLine.arguments[1] == "--expect") && (name == "Pingly" || name == "pingora-desktop") {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--press" && (name == "Pingly" || name == "pingora-desktop") {
             let wanted = CommandLine.arguments[2]
             for element in elements {
                 let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
                     (attribute(element, $0 as CFString) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                if labels.contains(wanted) && CommandLine.arguments[1] == "--expect" { exit(0) }
                 if labels.contains(wanted) && CommandLine.arguments[1] == "--press" && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                     print("Pressed Pingly control: " + wanted)
                     exit(0)
@@ -139,7 +138,7 @@ for process in NSWorkspace.shared.runningApplications {
         }
     }
 }
-if CommandLine.arguments.contains("--press") || CommandLine.arguments.contains("--expect") { exit(3) }
+if CommandLine.arguments.contains("--press") { exit(3) }
 '''
 
 
