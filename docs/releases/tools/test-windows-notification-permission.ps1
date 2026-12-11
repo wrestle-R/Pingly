@@ -18,6 +18,28 @@ function Press($Root, [string]$Name) {
   }
   return $false
 }
+# Hosted images disable app access globally. Enable it through the same
+# Settings switch a person uses before requesting Pingly's own permission.
+Start-Process 'ms-settings:privacy-notifications'
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
+do {
+  foreach ($settings in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $all)) {
+    if ($settings.Current.Name -ne 'Settings') { continue }
+    foreach ($element in (Elements $settings)) {
+      if ($element.Current.Name -ne 'Let apps access your notifications') { continue }
+      $toggle = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) {
+        if ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) { $toggle.Toggle() }
+        $ready = $true
+        break
+      }
+    }
+    if ($ready) { $null = Press $settings 'Close Settings'; break }
+  }
+  if ($ready) { break }
+  Start-Sleep -Milliseconds 500
+} while ([DateTime]::UtcNow -lt $deadline)
+if (!$ready) { throw 'Windows Settings did not expose its global notification access switch.' }
 Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\' + $AppId)
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 do {
@@ -53,7 +75,7 @@ try {
       if ($dialog.Current.ProcessId -eq $app.Id) { continue }
       $text = @(Elements $dialog | ForEach-Object { $_.Current.Name }) -join ' '
       if ($text -match 'Pingly' -and $text -match 'notification') {
-        $null = Press $dialog 'Allow'
+        if (!(Press $dialog 'Allow')) { $null = Press $dialog 'Yes' }
       }
     }
     Start-Sleep -Milliseconds 500
