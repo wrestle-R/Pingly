@@ -41,6 +41,14 @@ def main():
     bootstrap = checkout / "setup/CraftBootstrap.py"
     # The optional desktop utilities run an update that replaces the pinned repositories.
     replace(bootstrap, '    run(args, cmd + ["--unshelve", tmpShelf])', '    # Optional desktop utilities are omitted in CI.')
+    if sys.platform == "win32":
+        # A failed mirror redirect otherwise falls back to a full Qt source build.
+        replace(
+            bootstrap,
+            '    boot.setSettingsValue("Packager", "RepositoryUrl", "https://files.kde.org/craft/Qt6/")',
+            '    boot.setSettingsValue("Packager", "RepositoryUrl", "https://ftp.gwdg.de/pub/linux/kde/extrafiles/craft/Qt6/")\n'
+            '    boot.setSettingsValue("ContinuousIntegration", "ClearBuildFolder", "True")',
+        )
     environment = os.environ.copy()
     # Hosted desktop runners also have an Android SDK, which Craft otherwise detects.
     for key in ("ANDROID_SDK_ROOT", "ANDROID_NDK"):
