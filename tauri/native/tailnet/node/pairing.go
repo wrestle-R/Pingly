@@ -14,10 +14,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wrestle-R/Pingly/tailnet/enrollment"
 	"tailscale.com/net/tsaddr"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
 )
 
 const pairingPort = 19160
@@ -146,7 +149,7 @@ func (n *Node) OpenPairingSocket(ctx context.Context, invite RemotePairing) (Dia
 		remote.Close()
 		return DialEndpoint{}, errors.New("could not start the Pingly pairing connection")
 	}
-	return openLocalProxy(remote)
+	return openLocalProxy(server, invite.Address, remote)
 }
 
 // SetTrustedPort points the saved-pair route at the daemon's dedicated
@@ -210,17 +213,25 @@ func (n *Node) OpenReconnectSocket(ctx context.Context, address string) (DialEnd
 	if err != nil {
 		return DialEndpoint{}, errors.New("could not reach the saved Pingly device")
 	}
-	return openLocalProxy(remote)
+	return openLocalProxy(server, addr, remote)
 }
 
-func openLocalProxy(remote net.Conn) (DialEndpoint, error) {
+func openLocalProxy(server *tsnet.Server, address netip.Addr, remote net.Conn) (DialEndpoint, error) {
+	client, err := server.LocalClient()
+	if err != nil {
+		remote.Close()
+		return DialEndpoint{}, errors.New("could not monitor the Pingly pairing connection")
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		remote.Close()
 		return DialEndpoint{}, errors.New("could not start the local Pingly pairing bridge")
 	}
 	pass := randomToken()
-	go waitForLocalSocket(listener, remote, pass)
+	go waitForLocalSocket(listener, remote, pass, func(ctx context.Context) bool {
+		result, err := client.Ping(ctx, address, tailcfg.PingDisco)
+		return err == nil && result != nil && result.Err == ""
+	})
 	return DialEndpoint{Port: listener.Addr().(*net.TCPAddr).Port, Pass: pass}, nil
 }
 
@@ -301,7 +312,7 @@ func (f *forwarder) forward(remote net.Conn) {
 	bridge(local, remote, reader)
 }
 
-func waitForLocalSocket(listener *net.TCPListener, remote net.Conn, pass string) {
+func waitForLocalSocket(listener *net.TCPListener, remote net.Conn, pass string, ping func(context.Context) bool) {
 	defer listener.Close()
 	defer remote.Close()
 	listener.SetDeadline(time.Now().Add(proxyHandshakeTimeout))
@@ -314,10 +325,58 @@ func waitForLocalSocket(listener *net.TCPListener, remote net.Conn, pass string)
 		if token == pass {
 			listener.Close()
 			defer local.Close()
-			bridge(remote, local, reader)
+			observed := &observedConnection{Conn: remote}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			go monitorIdleConnection(ctx, observed, ticker.C, ping)
+			bridge(observed, local, reader)
 			return
 		}
 		local.Close()
+	}
+}
+
+type observedConnection struct {
+	net.Conn
+	received atomic.Bool
+}
+
+func (c *observedConnection) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.received.Store(true)
+	}
+	return n, err
+}
+
+// The Android TCP peer is a local socket. Check the actual remote node when
+// the tunnel is quiet, so its local forwarding socket cannot keep a dead peer online.
+func monitorIdleConnection(ctx context.Context, remote *observedConnection, ticks <-chan time.Time, ping func(context.Context) bool) {
+	misses := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			if remote.received.Swap(false) {
+				misses = 0
+				continue
+			}
+			probe, cancel := context.WithTimeout(ctx, 4*time.Second)
+			reachable := ping(probe)
+			cancel()
+			if reachable || remote.received.Swap(false) {
+				misses = 0
+			} else {
+				misses++
+				if misses == 2 {
+					_ = remote.Close()
+					return
+				}
+			}
+		}
 	}
 }
 

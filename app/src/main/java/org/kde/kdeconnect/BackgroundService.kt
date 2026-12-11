@@ -19,7 +19,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
@@ -61,12 +63,18 @@ class BackgroundService : Service() {
     val isConnectedToNonCellularNetwork: LiveData<Boolean>
         field = MutableLiveData<Boolean>()
 
-    fun updateForegroundNotification() {
-        if (NotificationHelper.isPersistentNotificationEnabled(this)) {
+    private val notificationHandler = Handler(Looper.getMainLooper())
+    private val refreshNotification = Runnable {
+        if (instance === this && NotificationHelper.isPersistentNotificationEnabled(this)) {
             // Update the foreground notification with the currently connected device list
             val notificationManager = getSystemService<NotificationManager>()
             notificationManager?.notify(FOREGROUND_NOTIFICATION_ID, createForegroundNotification())
         }
+    }
+
+    fun updateForegroundNotification() {
+        notificationHandler.removeCallbacks(refreshNotification)
+        notificationHandler.post(refreshNotification)
     }
 
     private fun registerLinkProviders() {
@@ -243,6 +251,7 @@ class BackgroundService : Service() {
     }
 
     override fun onDestroy() {
+        notificationHandler.removeCallbacks(refreshNotification)
         Log.d("KdeConnect/BgService", "onDestroy")
         initialized = false
         EmbeddedTailnet.stop(this)

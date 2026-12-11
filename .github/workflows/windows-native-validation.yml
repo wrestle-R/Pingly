@@ -41,12 +41,14 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $project = Get-Location
           $root = "$($env:SystemDrive)/pingly-craft"
           & "$root/craft/craftenv.ps1"
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $studio = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
           Import-Module "$studio/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Set-Location $project
           $env:CMAKE_PREFIX_PATH = $root
           $manifest = Get-Content tauri/native/source.json -Raw | ConvertFrom-Json
           $source = Join-Path $env:RUNNER_TEMP 'pingly-native-upstream.tar.gz'

@@ -18,7 +18,6 @@ import org.kde.kdeconnect.Device
 import org.kde.kdeconnect.DeviceInfo
 import org.kde.kdeconnect.NetworkPacket
 import org.kde.kdeconnect.backends.BaseLink
-import org.kde.kdeconnect.backends.BaseLinkProvider
 import org.kde.kdeconnect.backends.lan.LanLinkProvider.Companion.openServerSocketOnFreePort
 import org.kde.kdeconnect.extensions.closeSafe
 import org.kde.kdeconnect.helpers.LineTooLongException
@@ -43,11 +42,11 @@ import kotlin.concurrent.Volatile
 
 class LanLink(
     context: Context,
-    linkProvider: BaseLinkProvider,
+    private val lanLinkProvider: LanLinkProvider,
     override var deviceInfo: DeviceInfo,
     @Volatile private var socket: SSLSocket,
     @Volatile private var embeddedTailnet: Boolean = false
-) : BaseLink(context, linkProvider) {
+) : BaseLink(context, lanLinkProvider) {
 
     override val name = "LanLink"
 
@@ -100,20 +99,21 @@ class LanLink(
         // Create a thread to take care of incoming data for the socket
         ThreadHelper.runOnNewThread {
             try {
+                // The handshake timeout is no longer needed. TCP keepalive or the
+                // embedded transport closes the link if the remote stops responding.
+                currentSocket.soTimeout = 0
                 val stream = BufferedInputStream(currentSocket.inputStream)
                 while (true) {
                     val packet: String = try {
                         readLineBounded(stream, MAX_PACKET_SIZE)
                     } catch (_: LineTooLongException) {
                         continue
-                    } catch (_: SocketTimeoutException) {
-                        continue
                     }
                     if (packet.isEmpty()) {
                         continue
                     }
                     val np = NetworkPacket.unserialize(packet)
-                    receivedNetworkPacket(np)
+                    receivedNetworkPacket(np, currentSocket)
                 }
             } catch (e: Exception) {
                 Log.i(TAG, "Socket closed: ${currentSocket.hashCode()}. Reason: ${e.message}")
@@ -122,14 +122,12 @@ class LanLink(
                 // Wait a bit because we might receive a new socket meanwhile
                 try { Thread.sleep(300) } catch (_: InterruptedException) { }
 
-                val thereIsaANewSocket = (currentSocket !== socket)
-                if (!thereIsaANewSocket) {
-                    Log.i(TAG, "Socket closed and there's no new socket, disconnecting device")
-                    linkProvider.onConnectionLost(this@LanLink)
-                }
+                lanLinkProvider.onSocketClosed(this@LanLink, currentSocket)
             }
         }
     }
+
+    internal fun isCurrentSocket(candidate: SSLSocket): Boolean = socket === candidate
 
     @WorkerThread
     override fun sendPacket(
@@ -151,12 +149,13 @@ class LanLink(
             }
 
             // Send body of the network packet
+            val currentSocket = socket
             try {
-                val writer: OutputStream = socket.outputStream
+                val writer: OutputStream = currentSocket.outputStream
                 writer.write(np.serialize().toByteArray(Charsets.UTF_8))
                 writer.flush()
             } catch (e: Exception) {
-                disconnect() // main socket is broken, disconnect
+                currentSocket.closeSafe()
                 server?.closeSafe()
                 throw e
             }
@@ -261,12 +260,12 @@ class LanLink(
         }
     }
 
-    private fun receivedNetworkPacket(np: NetworkPacket) {
+    private fun receivedNetworkPacket(np: NetworkPacket, currentSocket: SSLSocket) {
         if (np.hasPayloadTransferInfo()) {
             var payloadSocket = Socket()
             try {
                 val tcpPort = np.payloadTransferInfo.getValue("port").jsonPrimitive.int
-                val deviceAddress = socket.getRemoteSocketAddress() as InetSocketAddress
+                val deviceAddress = currentSocket.remoteSocketAddress as InetSocketAddress
                 payloadSocket.connect(InetSocketAddress(deviceAddress.address, tcpPort))
                 payloadSocket = convertToSslSocket(context, payloadSocket, deviceId,
                     isDeviceTrusted = true,

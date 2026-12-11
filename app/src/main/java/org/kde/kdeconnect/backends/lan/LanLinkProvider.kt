@@ -13,7 +13,11 @@ import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import android.content.pm.PackageManager
 import android.net.Network
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.WorkerThread
 import androidx.core.content.ContextCompat
@@ -109,6 +113,11 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         if (visibleDevices.remove(deviceId, link)) {
             super.onConnectionLost(link)
         }
+    }
+
+    @Synchronized
+    internal fun onSocketClosed(link: LanLink, closed: SSLSocket) {
+        if (link.isCurrentSocket(closed)) onConnectionLost(link)
     }
 
     fun unserializeReceivedIdentityPacket(message: String): Pair<NetworkPacket, Boolean>? {
@@ -286,7 +295,6 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
 
     private fun configureSocket(socket: Socket) {
         try {
-            socket.setKeepAlive(true)
             socket.setSoTimeout(10 * 1000)
         } catch (e: SocketException) {
             Log.e("LanLink", "Exception", e)
@@ -359,6 +367,7 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
 
         Log.i("KDE/LanLinkProvider", "Starting SSL handshake with $deviceId trusted:$deviceTrusted")
 
+        configureKeepalive(socket)
         // If I'm the TCP server I will be the SSL client and vice-versa.
         val clientMode = (connectionStarted == ConnectionStarted.Locally)
         val sslSocket = SslHelper.convertToSslSocket(context, socket, deviceId, deviceTrusted, clientMode)
@@ -420,6 +429,27 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         Log.d("LanLinkProvider", "Starting handshake")
         sslSocket.startHandshake()
         Log.d("LanLinkProvider", "Handshake done")
+    }
+
+    private fun configureKeepalive(socket: Socket) {
+        try {
+            socket.keepAlive = true
+            // Older Android releases can return a descriptor owned by the socket itself.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ParcelFileDescriptor.fromSocket(socket)?.use { descriptor ->
+                    val fd = descriptor.fileDescriptor
+                    Os.setsockoptInt(fd, OsConstants.IPPROTO_TCP, TCP_KEEPIDLE, 20)
+                    Os.setsockoptInt(fd, OsConstants.IPPROTO_TCP, TCP_KEEPINTVL, 5)
+                    Os.setsockoptInt(fd, OsConstants.IPPROTO_TCP, TCP_KEEPCNT, 3)
+                    // Also cover a peer that disappeared while a send was awaiting an ACK.
+                    Os.setsockoptInt(fd, OsConstants.IPPROTO_TCP, TCP_USER_TIMEOUT, 35_000)
+                }
+            }
+        } catch (e: IOException) {
+            Log.w("LanLinkProvider", "Could not configure TCP keepalive", e)
+        } catch (e: ErrnoException) {
+            Log.w("LanLinkProvider", "Could not set TCP keepalive options", e)
+        }
     }
 
     private fun isProtocolDowngrade(deviceId: String, protocolVersion: Int): Boolean {
@@ -734,6 +764,11 @@ class LanLinkProvider(private val context: Context) : BaseLinkProvider() {
         private const val MIN_PORT: Int = 1816
         private const val MAX_PORT: Int = 1864
         const val PAYLOAD_TRANSFER_MIN_PORT: Int = 1739
+        // Linux TCP socket options are stable even when Android does not export them.
+        private const val TCP_KEEPIDLE = 4
+        private const val TCP_KEEPINTVL = 5
+        private const val TCP_KEEPCNT = 6
+        private const val TCP_USER_TIMEOUT = 18
 
         private const val MAX_IDENTITY_PACKET_SIZE: Int = 1024 * 512
         private const val MAX_UDP_PACKET_SIZE: Int = 1024 * 512

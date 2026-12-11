@@ -40,6 +40,7 @@ jobs:
         run: |
           root="$RUNNER_TEMP/pingly-craft"
           source "$root/craft/craftenv.sh"
+          cd "$GITHUB_WORKSPACE"
           export CMAKE_PREFIX_PATH="$root"
           source_url="$(python3 -c 'import json; print(json.load(open("tauri/native/source.json"))["archive_url"])')"
           archive="$RUNNER_TEMP/pingly-native-upstream.tar.gz"

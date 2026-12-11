@@ -55,6 +55,8 @@ def main():
     if revision != CRAFT:
         raise RuntimeError("Craft bootstrap installed an unexpected revision")
     pin_recipes(installed)
+    if sys.platform == "win32":
+        replace(installed / "craftenv.ps1", "\ncls\n", "\n# CI has no interactive console to clear.\n")
 
 
 if __name__ == "__main__":
