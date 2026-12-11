@@ -496,6 +496,7 @@ fn main() {
             eprintln!("{error}");
             std::process::exit(1);
         }
+        println!("Pingly notification delivery and removal verified.");
         return;
     }
     #[cfg(not(target_os = "linux"))]
