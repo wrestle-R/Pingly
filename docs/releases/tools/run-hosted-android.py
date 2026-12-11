@@ -63,7 +63,7 @@ def main():
                                 "--daemon", str(args.daemon), "--fixture", str(args.fixture),
                                 "--apk-directory", str(args.apk_directory)], env=env, check=True, timeout=720)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                crash = subprocess.run([str(adb), "logcat", "-d", "-s", "AndroidRuntime:E"],
+                crash = subprocess.run([str(adb), "logcat", "-d", "-s", "AndroidRuntime:E", "ActivityManager:E"],
                                        env=env, capture_output=True, timeout=20)
                 (log.parent / "pingly-android-crash.log").write_bytes(crash.stdout[-32768:])
                 raise

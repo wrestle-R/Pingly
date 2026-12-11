@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--apk-directory", type=Path, required=True)
     args = parser.parse_args()
     apk, = args.apk_directory.rglob("*.apk")
-    adb("install", "-g", str(apk))
+    adb("install", "-g", str(apk), timeout=180)
     with tempfile.TemporaryDirectory(prefix="pingly-interop-") as directory:
         root = Path(directory)
         desktop = Desktop(args.daemon.resolve(strict=True), root)

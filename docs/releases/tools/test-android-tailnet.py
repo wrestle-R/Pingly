@@ -18,9 +18,9 @@ DUMP = "/sdcard/pingly-qa-window.xml"
 CONNECTED = "Pingly has joined your tailnet. Enter a pairing invite to find a new computer."
 
 
-def adb(*args):
+def adb(*args, timeout=30):
     return subprocess.run(
-        ["adb", *args], capture_output=True, text=True, check=True, timeout=30,
+        ["adb", *args], capture_output=True, text=True, check=True, timeout=timeout,
     ).stdout
 
 
@@ -50,8 +50,14 @@ def tap(node):
 
 def start():
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{ACTIVITY}")
-    if "Status: ok" not in launch:
-        raise RuntimeError("Pingly did not launch: " + launch.strip())
+    if "Status: ok" in launch:
+        return
+    if "Status: timeout" in launch:
+        # Activity Manager's wait can expire on a cold hosted emulator before
+        # the first frame. Require real Pingly UI instead of treating it as a crash.
+        find_node()
+        return
+    raise RuntimeError("Pingly did not launch: " + launch.strip())
 
 
 def submit_code(code):
