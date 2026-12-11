@@ -32,6 +32,12 @@ val tailnetAar = layout.buildDirectory.file("generated/tailnet/pingly-tailnet.aa
 val tailnetFixtureAar = layout.buildDirectory.file("generated/tailnet-fixture/pingly-tailnet.aar")
 val useTailnetFixture = providers.gradleProperty("pinglyEmulatorFixture").map(String::toBoolean).orElse(false)
 
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    // Robolectric downloads SDK jars separately from Gradle's Maven resolver.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}
+
 fun Exec.configureTailnet(output: Provider<RegularFile>, fixture: Boolean) {
     description = "Builds Pingly's embedded Tailscale Android library."
     inputs.files(fileTree(tailnetSource) {
