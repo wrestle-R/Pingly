@@ -34,7 +34,8 @@ print("Native accessibility access: \(AXIsProcessTrusted())")
 guard AXIsProcessTrusted() else { exit(2) }
 for process in NSWorkspace.shared.runningApplications {
     let name = process.localizedName ?? ""
-    guard name.contains("Notification") || name == "Pingly" || name == "pingora-desktop" else { continue }
+    guard ["Notification Center", "NotificationCenter", "UserNotificationCenter",
+           "UserNotificationCenterAgent", "Pingly", "pingora-desktop"].contains(name) else { continue }
     let root = AXUIElementCreateApplication(process.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 1)
     let windows = attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
