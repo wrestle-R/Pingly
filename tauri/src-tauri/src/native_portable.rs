@@ -130,10 +130,12 @@ mod platform {
     }
 
     fn notification(title: &str, body: &str) -> Result<Handle, String> {
-        notify_rust::Notification::new()
-            .summary(title)
-            .body(body)
-            .show()
+        // This worker runs while Tauri pumps AppKit on the main thread.
+        // The synchronous wrapper mistakes an active (not sleeping) main loop
+        // for a stopped loop. Await the async send on this worker instead.
+        let mut notice = notify_rust::Notification::new();
+        notice.summary(title).body(body);
+        mac_usernotifications::block_on(notice.show_async())
             .map_err(|error| format!("macOS could not post the notification: {error}"))
     }
 
