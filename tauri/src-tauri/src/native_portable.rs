@@ -126,11 +126,58 @@ mod platform {
     pub type Handle = notify_rust::NotificationHandle;
 
     pub fn show(_: &tauri::AppHandle, title: &str, body: &str) -> Option<Handle> {
+        notification(title, body).ok()
+    }
+
+    fn notification(title: &str, body: &str) -> Result<Handle, String> {
         notify_rust::Notification::new()
             .summary(title)
             .body(body)
             .show()
-            .ok()
+            .map_err(|error| format!("macOS could not post the notification: {error}"))
+    }
+
+    pub fn probe_notification_delivery() -> Result<(), String> {
+        if !notify_rust::request_auth_blocking()
+            .map_err(|error| format!("macOS could not request notification permission: {error}"))?
+        {
+            return Err("macOS did not grant notification permission.".into());
+        }
+        let handle = notification(
+            "Pingly QA notification",
+            "Synthetic notification delivery check",
+        )?;
+        let notify_rust::NotificationId::Mac(id) = handle.id() else {
+            handle.close();
+            return Err("macOS did not return a notification identifier.".into());
+        };
+        let contains = || {
+            mac_usernotifications::block_on_main(
+                mac_usernotifications::get_delivered_notification_ids(),
+            )
+            .contains(&id)
+        };
+        let mut delivered = false;
+        for _ in 0..40 {
+            if contains() {
+                delivered = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        handle.close();
+        if !delivered {
+            return Err(
+                "The Pingly notification did not appear in macOS Notification Center.".into(),
+            );
+        }
+        for _ in 0..40 {
+            if !contains() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Err("The synthetic Pingly notification remained after removal.".into())
     }
 
     pub fn close(handle: &Handle, _: &tauri::AppHandle) {
@@ -141,7 +188,7 @@ mod platform {
 #[cfg(windows)]
 pub use platform::Com;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn probe_notification_delivery() -> Result<(), String> {
     platform::probe_notification_delivery()
 }

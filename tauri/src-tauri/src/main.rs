@@ -488,7 +488,7 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
     {

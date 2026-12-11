@@ -2988,6 +2988,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "libc",
+ "mac-usernotifications",
  "notify-rust",
  "open",
  "reqwest 0.12.28",
