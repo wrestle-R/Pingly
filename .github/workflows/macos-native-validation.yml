@@ -1,0 +1,68 @@
+name: macOS native service validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - qa/pingly-embedded-tailnet
+    paths:
+      - '.github/workflows/macos-native-validation.yml'
+      - 'tauri/native/bridge.py'
+      - 'tauri/native/prepare.py'
+      - 'tauri/native/source.json'
+      - 'tauri/native/stdio.cpp'
+      - 'docs/releases/tools/test-native-stdio.py'
+
+permissions:
+  contents: read
+
+jobs:
+  native-daemon:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision Qt and KDE Frameworks dependencies
+        shell: bash
+        run: |
+          unset ANDROID_SDK_ROOT ANDROID_NDK
+          craft_revision=a1156faaa0ab9cbe72575256831d0203a54f96cc
+          blueprints_revision=94f266956c5f8ec6618e6114f590681579f75c39
+          checkout="$RUNNER_TEMP/pingly-craft-source"
+          root="$RUNNER_TEMP/pingly-craft"
+          git init "$checkout"
+          git -C "$checkout" fetch --depth 1 https://github.com/KDE/craft.git "$craft_revision"
+          git -C "$checkout" checkout --detach FETCH_HEAD
+          python3 - "$checkout" "$craft_revision" "$blueprints_revision" <<'PY'
+          from pathlib import Path
+          import sys
+
+          checkout, craft, blueprints = sys.argv[1:]
+          for package, repo, revision in (
+              ('craft-core', 'craft', craft),
+              ('craft-blueprints-kde', 'craft-blueprints-kde', blueprints),
+          ):
+              recipe = Path(checkout) / 'blueprints/craft' / package / (package + '.py')
+              original = f'https://invent.kde.org/packaging/{repo}.git|{{ver}}|'
+              pinned = f'https://github.com/KDE/{repo}.git|{{ver}}|{revision}'
+              content = recipe.read_text()
+              if original not in content:
+                  raise SystemExit(f'Unexpected upstream recipe {recipe}')
+              recipe.write_text(content.replace(original, pinned))
+          PY
+          python3 "$checkout/setup/CraftBootstrap.py" --prefix "$root" --localDev "$checkout" --use-defaults
+          source "$root/craft/craftenv.sh"
+          craft --install-deps kdeconnect-kde
+      - name: Build and run Pingly's pinned native service
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/pingly-craft"
+          source "$root/craft/craftenv.sh"
+          export CMAKE_PREFIX_PATH="$root"
+          source_url="$(python3 -c 'import json; print(json.load(open("tauri/native/source.json"))["archive_url"])')"
+          archive="$RUNNER_TEMP/pingly-native-upstream.tar.gz"
+          curl --fail --location --retry 3 "$source_url" --output "$archive"
+          python3 tauri/native/prepare.py "$archive"
+          python3 docs/releases/tools/test-native-stdio.py tauri/target/native/build/bin/kdeconnectd

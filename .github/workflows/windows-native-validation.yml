@@ -10,6 +10,8 @@ on:
       - 'tauri/native/bridge.py'
       - 'tauri/native/prepare.py'
       - 'tauri/native/source.json'
+      - 'tauri/native/stdio.cpp'
+      - 'docs/releases/tools/test-native-stdio.py'
 
 permissions:
   contents: read
@@ -26,6 +28,8 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          # Craft detects an Android toolchain from these hosted-runner variables.
+          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK -ErrorAction SilentlyContinue
           # Match the published 26.10 Windows/MSVC cache and its Qt 6.12.0 packages.
           $craftRevision = 'a1156faaa0ab9cbe72575256831d0203a54f96cc'
           $blueprintsRevision = '94f266956c5f8ec6618e6114f590681579f75c39'
@@ -66,5 +70,4 @@ jobs:
           python tauri/native/prepare.py $source
           $daemon = 'tauri/target/native/build/bin/kdeconnectd.exe'
           if (!(Test-Path $daemon)) { throw 'Pingly native service executable was not built' }
-          $env:QT_QPA_PLATFORM = 'offscreen'
-          & $daemon --version
+          python docs/releases/tools/test-native-stdio.py $daemon

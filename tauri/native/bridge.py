@@ -15,6 +15,16 @@ def apply(source: Path):
         p.write_text(s.replace(before, after, 1))
 
     patch('core/device.h', '#include <QString>', '#include <QString>\n#include <QStringList>')
+    patch('daemon/CMakeLists.txt', 'add_executable(kdeconnectd kdeconnectd.cpp',
+          'add_executable(kdeconnectd pingly_stdio.cpp kdeconnectd.cpp')
+    patch('daemon/kdeconnectd.cpp', 'int main(int argc, char *argv[])\n{', '''int runPinglyStdio(int argc, char **argv);
+
+int main(int argc, char *argv[])
+{
+    if (argc == 2 && qstrcmp(argv[1], "--pingly-stdio") == 0) {
+        return runPinglyStdio(argc, argv);
+    }''')
+    (source / 'daemon/pingly_stdio.cpp').write_bytes(Path(__file__).with_name('stdio.cpp').read_bytes())
     patch('core/device.h', '    Q_SCRIPTABLE void requestPairing();', '''    // Local bus adapter; the existing service owns authenticated TLS sessions.
     Q_SCRIPTABLE bool sendEnvelope(const QString &json);
     Q_SCRIPTABLE QStringList takeEnvelopes();
