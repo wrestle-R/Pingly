@@ -17,6 +17,7 @@ on:
       - 'tauri/src-tauri/**'
       - 'docs/releases/tools/test-native-stdio.py'
       - 'docs/releases/tools/native_pair_fixture.py'
+      - 'docs/releases/tools/test-desktop-window.py'
 
 permissions:
   contents: read
@@ -131,6 +132,7 @@ jobs:
             $installed = Join-Path $package.InstallLocation 'pingora-desktop.exe'
             python -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' `
               $installed --probe-installed-service "$env:RUNNER_TEMP/Pingly probe state"
+            python docs/releases/tools/test-desktop-window.py $installed
           } finally {
             Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | ForEach-Object {
               Remove-AppxPackage -Package $_.PackageFullName

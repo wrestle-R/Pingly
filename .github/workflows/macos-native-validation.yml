@@ -16,6 +16,7 @@ on:
       - 'tauri/src-tauri/**'
       - 'docs/releases/tools/test-native-stdio.py'
       - 'docs/releases/tools/native_pair_fixture.py'
+      - 'docs/releases/tools/test-desktop-window.py'
 
 permissions:
   contents: read
@@ -95,6 +96,7 @@ jobs:
           python3 docs/releases/tools/test-native-stdio.py "$contents/Helpers/kdeconnectd"
           python3 -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' \
             "$contents/MacOS/pingora-desktop" --probe-installed-service "$RUNNER_TEMP/Pingly probe state"
+          python3 docs/releases/tools/test-desktop-window.py "$contents/MacOS/pingora-desktop"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pingly-macos-${{ matrix.arch }}-adhoc
