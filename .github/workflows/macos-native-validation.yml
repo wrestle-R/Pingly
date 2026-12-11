@@ -22,11 +22,20 @@ permissions:
 
 jobs:
   native-daemon:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 85
     env:
       # Craft's cached libtoolize defaults to a sed path absent during bootstrap.
       SED: /usr/bin/sed
+      PINGLY_MAC_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,18 +82,21 @@ jobs:
             --helper "$helper" --daemon tauri/target/native/build/bin/kdeconnectd \
             --craft "$RUNNER_TEMP/pingly-craft" --output "$stage"
           ln -s /Applications "$stage/Applications"
-          image="$RUNNER_TEMP/Pingly-macos-arm64.dmg"
+          image="$RUNNER_TEMP/Pingly-macos-$PINGLY_MAC_ARCH.dmg"
           hdiutil create -volname Pingly -srcfolder "$stage" -format UDZO "$image"
           mount="$RUNNER_TEMP/pingly-mounted"
           hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
           codesign --verify --deep --strict "$mount/Pingly.app"
           contents="$mount/Pingly.app/Contents"
+          for binary in "$contents/MacOS/pingora-desktop" "$contents/Helpers/kdeconnectd" "$contents/Helpers/pingly-tailnet"; do
+            lipo -verify_arch "$PINGLY_MAC_ARCH" "$binary"
+          done
           python3 docs/releases/tools/test-native-stdio.py "$contents/Helpers/kdeconnectd"
           python3 -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' \
             "$contents/MacOS/pingora-desktop" --probe-installed-service "$RUNNER_TEMP/Pingly probe state"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pingly-macos-arm64-adhoc
-          path: ${{ runner.temp }}/Pingly-macos-arm64.dmg
+          name: pingly-macos-${{ matrix.arch }}-adhoc
+          path: ${{ runner.temp }}/Pingly-macos-${{ matrix.arch }}.dmg
           if-no-files-found: error
