@@ -41,7 +41,9 @@ for process in NSWorkspace.shared.runningApplications {
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
         for element in elements {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
-            if role == kAXButtonRole && label(element).split(separator: " ").contains("Allow") {
+            let title = attribute(element, kAXTitleAttribute as CFString) as? String ?? ""
+            let description = attribute(element, kAXDescriptionAttribute as CFString) as? String ?? ""
+            if role == kAXButtonRole && (title == "Allow" || description == "Allow") {
                 if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                     print("Allowed the Pingly notification prompt")
                     exit(0)
