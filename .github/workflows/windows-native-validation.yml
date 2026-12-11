@@ -45,7 +45,9 @@ jobs:
           $root = "$($env:SystemDrive)/pingly-craft"
           python tauri/native/provision-craft.py $root
           & "$root/craft/craftenv.ps1"
-          craft --install-deps kdeconnect-kde
+          $shortDrive = 'Z', 'Y', 'X', 'W' | Where-Object { !(Test-Path "${_}:/") } | Select-Object -First 1
+          if (!$shortDrive) { throw 'No free drive letter for Craft to build Qt from source' }
+          craft --options "[ShortPath]DriveLetter=${shortDrive}:/" --install-deps kdeconnect-kde
       - name: Build Pingly's pinned native service
         shell: pwsh
         run: |
