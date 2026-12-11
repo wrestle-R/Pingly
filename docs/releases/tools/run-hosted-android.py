@@ -26,7 +26,9 @@ def main():
     avds = shutil.which("avdmanager.bat" if windows else "avdmanager")
     if not manager or not avds:
         raise RuntimeError("The runner did not install the Android command line tools")
-    image = "system-images;android-35;google_apis;x86_64"
+    # Pingly does not require Play services. AOSP avoids unrelated Google
+    # startup work competing with UiAutomator on the hosted Intel Mac.
+    image = "system-images;android-35;default;x86_64"
     subprocess.run([manager, "emulator", "platform-tools", image], input=b"y\n" * 100, check=True, timeout=900)
     subprocess.run([avds, "create", "avd", "--force", "--name", "PinglyInterop", "--package", image, "--device", "pixel_2"],
                    input=b"no\n", check=True, timeout=120)
@@ -38,7 +40,7 @@ def main():
     log = Path(os.environ["RUNNER_TEMP"]) / "pingly-emulator.log"
     with log.open("wb") as output, subprocess.Popen([
         str(emulator), "-avd", "PinglyInterop", "-no-window", "-gpu", "swiftshader", "-accel", mode,
-        "-noaudio", "-no-boot-anim", "-no-snapshot", "-camera-back", "none", "-memory", "2048", "-cores", "2",
+        "-noaudio", "-no-boot-anim", "-no-snapshot", "-camera-back", "none", "-memory", "4096", "-cores", "2",
         "-feature", "-Vulkan",
     ], stdout=output, stderr=output, env=env) as device:
         try:
