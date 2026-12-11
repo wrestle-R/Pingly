@@ -39,6 +39,19 @@ for process in NSWorkspace.shared.runningApplications {
     for window in attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? [] {
         let elements = descendants(window)
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--press" && (name == "Pingly" || name == "pingora-desktop") {
+            let wanted = CommandLine.arguments[2]
+            for element in elements {
+                let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+                    (attribute(element, $0 as CFString) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if labels.contains(wanted) && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                    print("Pressed Pingly control: " + wanted)
+                    exit(0)
+                }
+            }
+            continue
+        }
         for element in elements {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
             let title = attribute(element, kAXTitleAttribute as CFString) as? String ?? ""
@@ -55,6 +68,7 @@ for process in NSWorkspace.shared.runningApplications {
         }
     }
 }
+if CommandLine.arguments.contains("--press") { exit(3) }
 '''
 
 
@@ -113,6 +127,15 @@ def main():
             source = Path(temporary) / "foreground.swift"
             source.write_text(window.MAC_PROBE.replace("{ exit(0) }", "{ NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]); exit(0) }"))
             subprocess.run(["/usr/bin/swift", str(source), str(gui.pid)], check=True, timeout=60)
+            for control in ("Settings", "Allow notification access"):
+                for attempt in range(10):
+                    action = subprocess.run([str(automation), "--press", control], capture_output=True, text=True, timeout=10)
+                    if action.returncode == 0:
+                        print(action.stdout.strip(), flush=True)
+                        break
+                    time.sleep(.5)
+                else:
+                    raise RuntimeError("The native Mac UI did not expose " + control)
             probe_delivery(binary, automation)
         except Exception as failure:
             destination = Path(os.environ.get("RUNNER_TEMP", temporary))
