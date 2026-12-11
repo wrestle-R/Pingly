@@ -29,6 +29,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Find the installed Visual C++ toolchain
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $studio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$studio) { throw 'No Visual Studio C++ toolchain was found on the runner' }
+          $devShell = Join-Path $studio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll'
+          if (!(Test-Path $devShell)) { throw 'The Visual Studio developer shell was not installed' }
+          Add-Content -Path $env:GITHUB_ENV -Value "PINGLY_CI_VS_INSTALL_PATH=$studio" -Encoding utf8
       - name: Provision Qt and KDE Frameworks dependencies
         shell: pwsh
         run: |
@@ -44,8 +53,7 @@ jobs:
           $project = Get-Location
           $root = "$($env:SystemDrive)/pingly-craft"
           & "$root/craft/craftenv.ps1"
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $studio = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
+          $studio = $env:PINGLY_CI_VS_INSTALL_PATH
           Import-Module "$studio/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           Set-Location $project
@@ -79,8 +87,7 @@ jobs:
             $env:CGO_ENABLED = '0'
             go build -mod=readonly -tags ts_omit_logtail -trimpath '-ldflags=-s -w' -o $helper ./cmd/pingly-tailnet
           } finally { Pop-Location }
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $studio = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
+          $studio = $env:PINGLY_CI_VS_INSTALL_PATH
           Import-Module "$studio/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $stage = Join-Path $env:RUNNER_TEMP 'Pingly Windows'
