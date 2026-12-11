@@ -110,9 +110,11 @@ def main():
     # Keep a real, foreground Pingly application registered while its second
     # process exercises the same bundle's notification API.
     with tempfile.TemporaryDirectory(prefix="pingly-notification-") as temporary, subprocess.Popen(
-        [str(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        ["/usr/bin/open", "-n", "-W", "-a", str(binary.parents[2])],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as gui:
         automation = Path(temporary) / "allow-pingly"
+        gui_pid = None
         try:
             subprocess.run([
                 "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
@@ -124,9 +126,23 @@ def main():
             # Report the runner's automation permission independently of the
             # application's notification permission. Do not change TCC grants.
             subprocess.run([str(automation)], check=False, timeout=10)
+            locate = Path(temporary) / "application.swift"
+            locate.write_text('''
+import AppKit
+let deadline = Date().addingTimeInterval(30)
+while Date() < deadline {
+    if let app = NSWorkspace.shared.runningApplications.first(where: {
+        $0.executableURL?.resolvingSymlinksInPath().path == CommandLine.arguments[1]
+    }) { print(app.processIdentifier); exit(0) }
+    Thread.sleep(forTimeInterval: 0.2)
+}
+exit(1)
+''')
+            located = subprocess.run(["/usr/bin/swift", str(locate), str(binary)], capture_output=True, text=True, check=True, timeout=60)
+            gui_pid = int(located.stdout.strip())
             source = Path(temporary) / "foreground.swift"
             source.write_text(window.MAC_PROBE.replace("{ exit(0) }", "{ NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]); exit(0) }"))
-            subprocess.run(["/usr/bin/swift", str(source), str(gui.pid)], check=True, timeout=60)
+            subprocess.run(["/usr/bin/swift", str(source), str(gui_pid)], check=True, timeout=60)
             for control in ("Settings", "Allow notification access"):
                 for attempt in range(10):
                     action = subprocess.run([str(automation), "--press", control], capture_output=True, text=True, timeout=10)
@@ -148,13 +164,14 @@ def main():
             (destination / "pingly-mac-notification.txt").write_text(str(failure) + ("\n" + detail.stdout + detail.stderr if detail else ""))
             events = subprocess.run([
                 "/usr/bin/log", "show", "--last", "3m", "--style", "compact",
-                "--predicate", 'process == "usernoted" OR process == "tccd"',
+                "--predicate", 'process == "usernoted" OR process == "UserNotificationCenter" OR subsystem BEGINSWITH "com.apple.usernotifications"',
             ], capture_output=True, timeout=20)
             (destination / "pingly-mac-permission.log").write_bytes(events.stdout[-24576:])
             raise
         finally:
             try:
-                os.killpg(gui.pid, signal.SIGTERM)
+                if gui_pid:
+                    os.kill(gui_pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
             try:

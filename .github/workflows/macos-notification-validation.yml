@@ -51,7 +51,9 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           codesign --verify --deep --strict "$mount/Pingly.app"
           lipo "$mount/Pingly.app/Contents/MacOS/pingora-desktop" -verify_arch "$PINGLY_ARCH"
-          python3 docs/releases/tools/test-macos-notifications.py "$mount/Pingly.app/Contents/MacOS/pingora-desktop"
+          ditto "$mount/Pingly.app" /Applications/Pingly.app
+          codesign --verify --deep --strict /Applications/Pingly.app
+          python3 docs/releases/tools/test-macos-notifications.py /Applications/Pingly.app/Contents/MacOS/pingora-desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
