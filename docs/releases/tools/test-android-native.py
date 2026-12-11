@@ -15,7 +15,6 @@ import tempfile
 import threading
 import time
 import uuid
-import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("android_setup", Path(__file__).with_name("test-android-tailnet.py"))
 android = importlib.util.module_from_spec(spec)
@@ -27,8 +26,7 @@ BODY = "Android and desktop integration check"
 
 
 def screen():
-    adb("shell", "uiautomator", "dump", android.DUMP)
-    return list(ET.fromstring(adb("exec-out", "cat", android.DUMP)).iter("node"))
+    return android.nodes()
 
 
 def node(label, *, suffix=False):

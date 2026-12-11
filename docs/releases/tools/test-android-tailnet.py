@@ -24,21 +24,33 @@ def adb(*args, timeout=30):
     ).stdout
 
 
-def find_node(*, text=None, widget=None, permission_button=False):
-    for _ in range(12):
+def nodes():
+    for _ in range(3):
         dump = adb("shell", "uiautomator", "dump", DUMP)
         if "dumped to" in dump:
-            for node in ET.fromstring(adb("exec-out", "cat", DUMP)).iter("node"):
-                if permission_button:
-                    if node.get("resource-id", "").endswith(":id/permission_allow_button"):
-                        return node
-                    continue
-                if node.get("package") != PACKAGE:
-                    continue
-                if text is not None and node.get("text", "").casefold() != text.casefold():
-                    continue
-                if widget is None or node.get("class") == widget:
+            try:
+                return list(ET.fromstring(adb("exec-out", "cat", DUMP)).iter("node"))
+            except ET.ParseError:
+                # A cold hosted emulator can return an incomplete first dump.
+                # Retry the snapshot without logging private field contents.
+                pass
+        time.sleep(.5)
+    raise RuntimeError("The emulator did not return valid UI XML after three snapshots")
+
+
+def find_node(*, text=None, widget=None, permission_button=False):
+    for _ in range(12):
+        for node in nodes():
+            if permission_button:
+                if node.get("resource-id", "").endswith(":id/permission_allow_button"):
                     return node
+                continue
+            if node.get("package") != PACKAGE:
+                continue
+            if text is not None and node.get("text", "").casefold() != text.casefold():
+                continue
+            if widget is None or node.get("class") == widget:
+                return node
         time.sleep(0.5)
     raise RuntimeError(f"Pingly did not show {text or widget or 'the permission prompt'}")
 

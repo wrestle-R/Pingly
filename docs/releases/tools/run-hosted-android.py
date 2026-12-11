@@ -32,6 +32,11 @@ def main():
     subprocess.run([manager, "emulator", "platform-tools", image], input=b"y\n" * 100, check=True, timeout=900)
     subprocess.run([avds, "create", "avd", "--force", "--name", "PinglyInterop", "--package", image, "--device", "pixel_2"],
                    input=b"no\n", check=True, timeout=120)
+    avd_home = Path(os.environ.get("ANDROID_AVD_HOME") or (Path.home() / ".android" / "avd"))
+    configuration = avd_home / "PinglyInterop.avd" / "config.ini"
+    lines = [line for line in configuration.read_text().splitlines()
+             if line.partition("=")[0].strip() not in {"hw.lcd.width", "hw.lcd.height", "hw.lcd.density"}]
+    configuration.write_text("\n".join(lines) + "\nhw.lcd.width=480\nhw.lcd.height=800\nhw.lcd.density=160\n")
     acceleration = subprocess.run([str(emulator), "-accel-check"], capture_output=True, timeout=30)
     mode = "on" if acceleration.returncode == 0 else "off"
     print(f"Runner emulator VM acceleration: {mode}", flush=True)
@@ -39,7 +44,7 @@ def main():
     env["PATH"] = str(adb.parent) + os.pathsep + env["PATH"]
     log = Path(os.environ["RUNNER_TEMP"]) / "pingly-emulator.log"
     with log.open("wb") as output, subprocess.Popen([
-        str(emulator), "-avd", "PinglyInterop", "-no-window", "-gpu", "swiftshader", "-accel", mode,
+        str(emulator), "-avd", "PinglyInterop", "-skin", "480x800", "-no-window", "-gpu", "swiftshader", "-accel", mode,
         "-noaudio", "-no-boot-anim", "-no-snapshot", "-camera-back", "none", "-memory", "4096", "-cores", "2",
         "-feature", "-Vulkan",
     ], stdout=output, stderr=output, env=env) as device:
