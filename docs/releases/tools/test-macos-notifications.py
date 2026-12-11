@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import suppress
 import importlib.util
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -105,6 +106,18 @@ def probe_delivery(binary, automation):
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
+    domain = f"gui/{os.getuid()}"
+    for definition in Path("/System/Library/LaunchAgents").glob("*.plist"):
+        config = plistlib.loads(definition.read_bytes())
+        program = " ".join(config.get("ProgramArguments", [])) + config.get("Program", "")
+        if "/NotificationCenter.app/" not in program:
+            continue
+        label = config["Label"]
+        state = subprocess.run(["launchctl", "print", domain + "/" + label], capture_output=True, timeout=10)
+        if state.returncode:
+            print("Bootstrapping Apple's Notification Center agent: " + label, flush=True)
+            subprocess.run(["launchctl", "enable", domain + "/" + label], check=True, timeout=10)
+            subprocess.run(["launchctl", "bootstrap", domain, str(definition)], check=True, timeout=10)
     # Hosted Mac sessions can omit Notification Center. usernoted cannot
     # present the normal permission alert or deliver a banner without it.
     subprocess.run(["/usr/bin/open", "-a", "/System/Library/CoreServices/NotificationCenter.app"],
@@ -179,9 +192,9 @@ exit(1)
             (destination / "pingly-mac-notification.txt").write_text(str(failure) + ("\n" + detail.stdout + detail.stderr if detail else ""))
             events = subprocess.run([
                 "/usr/bin/log", "show", "--last", "3m", "--style", "compact",
-                "--predicate", 'process == "usernoted" OR process == "UserNotificationCenter" OR process == "NotificationCenter" OR subsystem BEGINSWITH "com.apple.usernotifications"',
+                "--predicate", 'process == "usernoted" OR subsystem BEGINSWITH "com.apple.unc" OR (process == "NotificationCenter" AND subsystem != "com.apple.xpc" AND subsystem != "com.apple.tcc")',
             ], capture_output=True, timeout=20)
-            (destination / "pingly-mac-permission.log").write_bytes(events.stdout[-24576:])
+            (destination / "pingly-mac-permission.log").write_bytes(events.stdout[-131072:])
             service = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/com.apple.notificationcenterui"], capture_output=True, timeout=10)
             (destination / "pingly-mac-center.log").write_bytes(service.stdout + service.stderr)
             for report in (Path.home() / "Library/Logs/DiagnosticReports").glob("NotificationCenter*.ips"):
