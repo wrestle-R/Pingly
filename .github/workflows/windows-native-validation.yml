@@ -66,7 +66,15 @@ jobs:
           python tauri/native/prepare.py $source
           $daemon = 'tauri/target/native/build/bin/kdeconnectd.exe'
           if (!(Test-Path $daemon)) { throw 'Pingly native service executable was not built' }
-          python docs/releases/tools/test-native-stdio.py $daemon
+          $testStart = Get-Date
+          try {
+            python docs/releases/tools/test-native-stdio.py $daemon
+          } catch {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $testStart } -ErrorAction SilentlyContinue |
+              Where-Object { $_.Properties[0].Value -eq 'kdeconnectd.exe' } |
+              Select-Object -First 3 -ExpandProperty Message
+            throw
+          }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: tauri/native/tailnet/go.mod

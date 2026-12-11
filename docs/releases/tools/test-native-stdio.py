@@ -3,7 +3,7 @@
 
 import json
 import os
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 import subprocess
 import sys
@@ -97,8 +97,10 @@ def verify_pairing(binary, env, directory, identity):
                 assert read_packet(incoming, "kdeconnect.pair")["pair"] is False
             expect_unknown_peer_rejected(active)
         finally:
-            daemon.stdin.close()
             watchdog.cancel()
+            # Windows can also report a broken child pipe when close flushes it.
+            with suppress(OSError):
+                daemon.stdin.close()
             try:
                 status = daemon.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -125,7 +127,7 @@ def main():
             KDECONNECT_DISABLE_UDP_BROADCAST="1",
         )
         if sys.platform == "win32":
-            env.update(USERPROFILE=isolated, APPDATA=isolated, LOCALAPPDATA=isolated)
+            env.update(USERPROFILE=isolated, APPDATA=isolated, LOCALAPPDATA=isolated, QT_FORCE_STDERR_LOGGING="1")
         count, peers, identity, approval, drained = launch(
             binary,
             env,
