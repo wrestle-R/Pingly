@@ -1,0 +1,54 @@
+name: Windows notification permission
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/pingly-embedded-tailnet]
+    paths: ['.github/workflows/windows-notification-validation.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  permission:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pingly-windows-x64-unsigned
+          run-id: 48755596528
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pingly-package
+      - name: Install the verified QA package and request notification access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem "$sdk/*/x64/signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $signed = Get-ChildItem "$env:RUNNER_TEMP/pingly-package/*.msix" | Select-Object -First 1
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pingly QA' -CertStoreLocation Cert:/CurrentUser/My
+          try {
+            $public = Join-Path $env:RUNNER_TEMP 'pingly-qa.cer'
+            Export-Certificate -Cert $certificate -FilePath $public | Out-Null
+            Import-Certificate -FilePath $public -CertStoreLocation Cert:/LocalMachine/TrustedPeople | Out-Null
+            & $signtool.FullName sign /fd SHA256 /sha1 $certificate.Thumbprint $signed.FullName
+            Add-AppxPackage -Path $signed.FullName -ErrorAction Stop
+            $package = Get-AppxPackage -Name 'io.github.wrestle-r.pingora'
+            $installed = Join-Path $package.InstallLocation 'pingora-desktop.exe'
+            powershell.exe -NoProfile -File ./docs/releases/tools/test-windows-notification-permission.ps1 -Binary $installed
+          } finally {
+            Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName }
+            Remove-Item "Cert:/CurrentUser/My/$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+            Remove-Item "Cert:/LocalMachine/TrustedPeople/$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-notification-permission-diagnostics
+          path: ${{ runner.temp }}/pingly-windows-permission.txt
+          if-no-files-found: ignore
+          retention-days: 7
