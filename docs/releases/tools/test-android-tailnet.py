@@ -60,17 +60,24 @@ def start():
     raise RuntimeError("Pingly did not launch: " + launch.strip())
 
 
-def submit_code(code):
+def submit_code(code, ui_driver=None):
     tap(find_node(text="Tailscale setup"))
     tap(find_node(widget="android.widget.EditText"))
     try:
-        for start in range(0, len(code), 96):
-            adb("shell", "input", "text", code[start:start + 96])
-    except subprocess.CalledProcessError:
+        if ui_driver:
+            adb("install", "-t", "-r", str(ui_driver), timeout=180)
+            result = adb("shell", "am", "instrument", "-w", "-r", "-e", "setupCode", code,
+                         "io.github.wrestle_r.pingly.qa/.InputInstrumentation", timeout=60)
+            if "status=ok" not in result or "INSTRUMENTATION_CODE: -1" not in result:
+                raise RuntimeError("The CI input driver could not set the Pingly setup field")
+        else:
+            for start in range(0, len(code), 96):
+                adb("shell", "input", "text", code[start:start + 96])
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise RuntimeError("The emulator could not enter the synthetic setup code") from None
     typed = find_node(widget="android.widget.EditText").get("text", "")
     if typed != code and (len(typed) != len(code) or set(typed) != {"•"}):
-        raise RuntimeError("The Android setup field did not receive the complete code")
+        raise RuntimeError(f"The Android setup field did not receive the complete code, expected {len(code)} characters and observed {len(typed)}")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap(find_node(text="Connect", widget="android.widget.Button"))
 

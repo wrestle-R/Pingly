@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.wrestle_r.pingly.qa">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35" />
+    <instrumentation android:name=".InputInstrumentation" android:targetPackage="io.github.wrestle_r.pingly.qa" android:functionalTest="true" />
+    <application android:label="Pingly QA UI driver" android:debuggable="true" android:testOnly="true" android:allowBackup="false" />
+</manifest>

@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--daemon", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--apk-directory", type=Path, required=True)
+    parser.add_argument("--ui-driver", type=Path)
     args = parser.parse_args()
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     windows = os.name == "nt"
@@ -59,9 +60,12 @@ def main():
             for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
                 subprocess.run([str(adb), "shell", "settings", "put", "global", key, "0"], env=env, check=True, timeout=20)
             try:
-                subprocess.run([sys.executable, str(Path(__file__).with_name("test-android-native.py")),
-                                "--daemon", str(args.daemon), "--fixture", str(args.fixture),
-                                "--apk-directory", str(args.apk_directory)], env=env, check=True, timeout=720)
+                command = [sys.executable, str(Path(__file__).with_name("test-android-native.py")),
+                           "--daemon", str(args.daemon), "--fixture", str(args.fixture),
+                           "--apk-directory", str(args.apk_directory)]
+                if args.ui_driver:
+                    command += ["--ui-driver", str(args.ui_driver)]
+                subprocess.run(command, env=env, check=True, timeout=720)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 crash = subprocess.run([str(adb), "logcat", "-d", "-s", "AndroidRuntime:E", "ActivityManager:E"],
                                        env=env, capture_output=True, timeout=20)

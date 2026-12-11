@@ -2,13 +2,11 @@ name: Packaged desktop and Android interoperability
 
 on:
   workflow_dispatch:
-  push:
-    branches: [qa/pingly-embedded-tailnet]
-    paths:
-      - '.github/workflows/desktop-android-validation.yml'
-      - 'docs/releases/tools/test-android-native.py'
-      - 'docs/releases/tools/run-hosted-android.py'
-      - 'docs/releases/tools/mount-macos-image.py'
+    inputs:
+      ui_driver_run:
+        description: Android validation run containing the instrumentation UI driver
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -37,9 +35,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DESKTOP_RUN: ${{ matrix.desktop_run }}
+          UI_DRIVER_RUN: ${{ inputs.ui_driver_run }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DESKTOP_RUN" --jq .head_sha)" = fdccb6ba589e3f84cafb647bbcd0f0cc0595ab9c
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48749299409" --jq .head_sha)" = 8836961a742f0d1d4665eb838d26344fb308215d
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UI_DRIVER_RUN" --jq .path)" = .github/workflows/android-validation.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UI_DRIVER_RUN" --jq .conclusion)" = success
+          driver_source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UI_DRIVER_RUN" --jq .head_sha)"
+          for path in app/qa/ui-driver/AndroidManifest.xml app/qa/ui-driver/InputInstrumentation.java docs/releases/tools/build-android-ui-driver.py; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$driver_source" --jq .sha)" = "$(git hash-object "$path")"
+          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ matrix.artifact }}
@@ -52,6 +57,12 @@ jobs:
           run-id: 48749299409
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pingly-android
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-ui-driver
+          run-id: ${{ inputs.ui_driver_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pingly-ui-driver
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
@@ -96,7 +107,8 @@ jobs:
           pingly_python=python
           if [ "$RUNNER_OS" = macOS ]; then pingly_python=python3; fi
           "$pingly_python" docs/releases/tools/run-hosted-android.py --daemon "$PINGLY_TEST_DAEMON" \
-            --fixture "$PINGLY_TEST_FIXTURE" --apk-directory "$RUNNER_TEMP/pingly-android"
+            --fixture "$PINGLY_TEST_FIXTURE" --apk-directory "$RUNNER_TEMP/pingly-android" \
+            --ui-driver "$RUNNER_TEMP/pingly-ui-driver/pingly-ui-driver.apk"
       - name: Unmount the Mac image
         if: always() && runner.os == 'macOS'
         shell: bash

@@ -58,6 +58,17 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 7
+      - name: Build instrumentation UI input driver
+        if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
+        run: python3 docs/releases/tools/build-android-ui-driver.py "$RUNNER_TEMP/pingly-ui-driver.apk"
+      - name: Upload instrumentation UI input driver
+        if: ${{ !cancelled() && github.ref_name == 'qa/pingly-embedded-tailnet' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-ui-driver
+          path: ${{ runner.temp }}/pingly-ui-driver.apk
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload validation APKs and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
