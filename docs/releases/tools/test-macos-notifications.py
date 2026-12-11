@@ -41,6 +41,13 @@ tell application "System Events"
 end tell
 '''
 
+ACCESSIBILITY = '''
+import AppKit
+import ApplicationServices
+print("Native accessibility access: \(AXIsProcessTrusted())")
+exit(AXIsProcessTrusted() ? 0 : 2)
+'''
+
 
 def probe_delivery(binary):
     last_error = ""
@@ -81,6 +88,15 @@ def main():
         [str(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     ) as gui:
         try:
+            subprocess.run([
+                "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+                "-f", str(binary.parents[2]),
+            ], check=True, timeout=20)
+            access = Path(temporary) / "accessibility.swift"
+            access.write_text(ACCESSIBILITY)
+            # Report the runner's automation permission independently of the
+            # application's notification permission. Do not change TCC grants.
+            subprocess.run(["/usr/bin/swift", str(access)], check=False, timeout=60)
             source = Path(temporary) / "foreground.swift"
             source.write_text(window.MAC_PROBE.replace("{ exit(0) }", "{ NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]); exit(0) }"))
             subprocess.run(["/usr/bin/swift", str(source), str(gui.pid)], check=True, timeout=60)
@@ -90,6 +106,11 @@ def main():
             subprocess.run(["/usr/sbin/screencapture", "-x", str(destination / "pingly-mac-notification.png")],
                            capture_output=True, timeout=10)
             (destination / "pingly-mac-notification.txt").write_text(str(failure))
+            events = subprocess.run([
+                "/usr/bin/log", "show", "--last", "3m", "--style", "compact",
+                "--predicate", 'process == "usernoted" OR process == "tccd"',
+            ], capture_output=True, timeout=20)
+            (destination / "pingly-mac-permission.log").write_bytes(events.stdout[-24576:])
             raise
         finally:
             try:
