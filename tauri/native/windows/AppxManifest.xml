@@ -5,7 +5,7 @@
          xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap uap3 desktop2 rescap">
-  <Identity Name="io.github.wrestle-r.pingora" Publisher="CN=Pingly QA" Version="0.1.19.0" ProcessorArchitecture="x64"/>
+  <Identity Name="io.github.wrestle-r.pingora" Publisher="CN=Pingly QA" Version="0.1.20.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>Pingly</DisplayName>
     <PublisherDisplayName>Pingly</PublisherDisplayName>
