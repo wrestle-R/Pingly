@@ -37,7 +37,10 @@ for process in NSWorkspace.shared.runningApplications {
     guard name.contains("Notification") || name == "Pingly" || name == "pingora-desktop" else { continue }
     let root = AXUIElementCreateApplication(process.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 1)
-    for window in attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? [] {
+    let windows = attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
+    // Popup menus are children of the application accessibility root and may
+    // be absent from AXWindows. Inspect them before reopening Options.
+    for window in [root] + windows {
         let elements = descendants(window)
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
         if CommandLine.arguments.count == 3 && (CommandLine.arguments[1] == "--press" || CommandLine.arguments[1] == "--expect") && (name == "Pingly" || name == "pingora-desktop") {
@@ -82,7 +85,14 @@ for process in NSWorkspace.shared.runningApplications {
                             mouseButton: .left)?.post(tap: .cghidEventTap)
                 }
                 for option in descendants(element) where label(option).trimmingCharacters(in: .whitespacesAndNewlines) == "Options" {
-                    _ = AXUIElementPerformAction(option, kAXPressAction as CFString)
+                    var names: CFArray?
+                    _ = AXUIElementCopyActionNames(option, &names)
+                    let actions = names as? [String] ?? []
+                    let action = actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : kAXPressAction
+                    if AXUIElementPerformAction(option, action as CFString) == .success {
+                        print("Opened Pingly's notification permission options")
+                        exit(0)
+                    }
                 }
                 break
             }
