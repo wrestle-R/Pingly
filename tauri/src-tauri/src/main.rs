@@ -28,7 +28,9 @@ fn native_helper_path(name: &str) -> std::io::Result<std::path::PathBuf> {
     } else {
         "native"
     };
-    Ok(std::env::current_exe()?.with_file_name(directory).join(name))
+    Ok(std::env::current_exe()?
+        .with_file_name(directory)
+        .join(name))
 }
 
 #[derive(Serialize)]
@@ -486,6 +488,16 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
+    {
+        if let Err(error) = native::probe_notification_delivery() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(not(target_os = "linux"))]
     if let Some(directory) = std::env::args_os().nth(2).filter(|_| {
         std::env::args_os().nth(1).as_deref()

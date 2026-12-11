@@ -133,6 +133,8 @@ jobs:
             python -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' `
               $installed --probe-installed-service "$env:RUNNER_TEMP/Pingly probe state"
             python docs/releases/tools/test-desktop-window.py $installed
+            python -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' `
+              $installed --probe-notification-delivery
           } finally {
             Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | ForEach-Object {
               Remove-AppxPackage -Package $_.PackageFullName

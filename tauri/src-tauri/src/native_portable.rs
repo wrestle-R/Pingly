@@ -142,6 +142,11 @@ mod platform {
 pub use platform::Com;
 
 #[cfg(windows)]
+pub fn probe_notification_delivery() -> Result<(), String> {
+    platform::probe_notification_delivery()
+}
+
+#[cfg(windows)]
 mod platform {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::Manager;
@@ -170,6 +175,10 @@ mod platform {
     }
 
     pub fn show(app: &tauri::AppHandle, title: &str, body: &str) -> Option<Handle> {
+        show_with_app(Some(app), title, body)
+    }
+
+    fn show_with_app(app: Option<&tauri::AppHandle>, title: &str, body: &str) -> Option<Handle> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
         let tag = HSTRING::from(format!("{:08x}{:08x}", std::process::id(), sequence as u32));
@@ -186,21 +195,73 @@ mod platform {
         let toast = ToastNotification::CreateToastNotification(&xml).ok()?;
         toast.SetGroup(&HSTRING::from("Pingly")).ok()?;
         toast.SetTag(&tag).ok()?;
-        let app = app.clone();
-        toast
-            .Activated(&windows::Foundation::TypedEventHandler::new(move |_, _| {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-                Ok(())
-            }))
-            .ok()?;
+        if let Some(app) = app {
+            let app = app.clone();
+            toast
+                .Activated(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                    Ok(())
+                }))
+                .ok()?;
+        }
         ToastNotificationManager::CreateToastNotifier()
             .ok()?
             .Show(&toast)
             .ok()?;
         Some(tag)
+    }
+
+    pub fn probe_notification_delivery() -> Result<(), String> {
+        let _com = Com::initialize().ok_or("Could not initialize Windows notifications.")?;
+        windows::ApplicationModel::AppInfo::Current().map_err(|error| {
+            format!("The notification probe needs the installed Pingly identity: {error}")
+        })?;
+        let tag = show_with_app(
+            None,
+            "Pingly QA notification",
+            "Synthetic notification delivery check",
+        )
+        .ok_or("Windows did not accept the Pingly notification.")?;
+        let history = ToastNotificationManager::History()
+            .map_err(|_| "Could not read Pingly's own notification history.")?;
+        let contains = || -> Result<bool, String> {
+            Ok(history
+                .GetHistory()
+                .map_err(|_| "Could not read Pingly's own notification history.")?
+                .into_iter()
+                .any(|notice| notice.Tag().is_ok_and(|value| value == tag)))
+        };
+        let result: Result<(), String> = (|| {
+            let mut delivered = false;
+            for _ in 0..40 {
+                if contains()? {
+                    delivered = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !delivered {
+                return Err(
+                    "The Pingly notification did not appear in Windows notification history."
+                        .into(),
+                );
+            }
+            Ok(())
+        })();
+        history
+            .RemoveGroupedTag(&tag, &HSTRING::from("Pingly"))
+            .map_err(|_| "Could not remove the synthetic Pingly notification.")?;
+        result?;
+        for _ in 0..40 {
+            if !contains()? {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Err("The synthetic Pingly notification remained after removal.".into())
     }
 
     pub fn close(tag: &Handle, _: &tauri::AppHandle) {
