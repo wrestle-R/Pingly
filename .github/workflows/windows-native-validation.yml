@@ -90,14 +90,12 @@ jobs:
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $makeappx = Get-ChildItem "$sdk/*/x64/makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           & $makeappx.FullName pack /d $stage /p "$env:RUNNER_TEMP/Pingly-windows-x64-unsigned.msix" /o
-      - name: Check packaged helpers and register the MSIX on a clean runner
+      - name: Check packaged helpers and launch from the installed MSIX
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $stage = Join-Path $env:RUNNER_TEMP 'Pingly Windows'
           python docs/releases/tools/test-native-stdio.py "$stage/native/kdeconnectd.exe"
-          python -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' `
-            "$stage/pingora-desktop.exe" --probe-installed-service "$env:RUNNER_TEMP/Pingly probe state"
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $signtool = Get-ChildItem "$sdk/*/x64/signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           $signed = Join-Path $env:RUNNER_TEMP 'pingly-qa-test.msix'
@@ -111,8 +109,13 @@ jobs:
             Add-AppxPackage -Path $signed -ErrorAction Stop
             $package = Get-AppxPackage -Name 'io.github.wrestle-r.pingora'
             if (!$package) { throw 'Pingly was not registered by the Windows package installer' }
+            $installed = Join-Path $package.InstallLocation 'pingora-desktop.exe'
+            python -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' `
+              $installed --probe-installed-service "$env:RUNNER_TEMP/Pingly probe state"
           } finally {
-            Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | Remove-AppxPackage
+            Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | ForEach-Object {
+              Remove-AppxPackage -Package $_.PackageFullName
+            }
             Remove-Item "Cert:/CurrentUser/My/$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
             Remove-Item "Cert:/LocalMachine/TrustedPeople/$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
           }
