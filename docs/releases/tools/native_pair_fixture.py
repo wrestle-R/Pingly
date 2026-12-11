@@ -54,11 +54,15 @@ def expect_unknown_peer_rejected(identity):
 
 def peer_context(directory, certificate):
     cert, key = directory / "peer.pem", directory / "peer.key"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    config = directory / "peer-openssl.cnf"
+    config.write_text("[req]\ndistinguished_name = subject\n[subject]\ncommonName = Pingly test peer\n", encoding="ascii")
+    result = subprocess.run(
+        ["openssl", "req", "-config", str(config), "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
          "-subj", f"/CN={PEER}", "-out", str(cert), "-keyout", str(key)],
-        capture_output=True, check=True, timeout=15,
+        capture_output=True, text=True, timeout=15,
     )
+    if result.returncode:
+        raise RuntimeError(f"Could not generate the test peer certificate:\n{result.stderr.strip()}")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     context.verify_mode = ssl.CERT_REQUIRED
