@@ -62,5 +62,6 @@ jobs:
             ${{ runner.temp }}/pingly-mac-notification.png
             ${{ runner.temp }}/pingly-mac-notification.txt
             ${{ runner.temp }}/pingly-mac-permission.log
+            ${{ runner.temp }}/pingly-mac-center*.log
           if-no-files-found: ignore
           retention-days: 7

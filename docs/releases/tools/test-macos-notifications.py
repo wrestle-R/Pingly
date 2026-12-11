@@ -39,13 +39,14 @@ for process in NSWorkspace.shared.runningApplications {
     for window in attribute(root, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? [] {
         let elements = descendants(window)
         guard elements.contains(where: { label($0).contains("Pingly") }) else { continue }
-        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--press" && (name == "Pingly" || name == "pingora-desktop") {
+        if CommandLine.arguments.count == 3 && (CommandLine.arguments[1] == "--press" || CommandLine.arguments[1] == "--expect") && (name == "Pingly" || name == "pingora-desktop") {
             let wanted = CommandLine.arguments[2]
             for element in elements {
                 let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
                     (attribute(element, $0 as CFString) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                if labels.contains(wanted) && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                if labels.contains(wanted) && CommandLine.arguments[1] == "--expect" { exit(0) }
+                if labels.contains(wanted) && CommandLine.arguments[1] == "--press" && AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                     print("Pressed Pingly control: " + wanted)
                     exit(0)
                 }
@@ -68,7 +69,7 @@ for process in NSWorkspace.shared.runningApplications {
         }
     }
 }
-if CommandLine.arguments.contains("--press") { exit(3) }
+if CommandLine.arguments.contains("--press") || CommandLine.arguments.contains("--expect") { exit(3) }
 '''
 
 
@@ -156,6 +157,16 @@ exit(1)
                     time.sleep(.5)
                 else:
                     raise RuntimeError("The native Mac UI did not expose " + control)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                subprocess.run([str(automation)], capture_output=True, timeout=10)
+                granted = subprocess.run([str(automation), "--expect", "Notification permission granted."], capture_output=True, timeout=10)
+                if granted.returncode == 0:
+                    print("Pingly's Settings screen confirmed notification permission.", flush=True)
+                    break
+                time.sleep(.5)
+            else:
+                raise RuntimeError("Pingly's Settings screen did not confirm notification permission.")
             probe_delivery(binary, automation)
         except Exception as failure:
             destination = Path(os.environ.get("RUNNER_TEMP", temporary))
@@ -168,9 +179,14 @@ exit(1)
             (destination / "pingly-mac-notification.txt").write_text(str(failure) + ("\n" + detail.stdout + detail.stderr if detail else ""))
             events = subprocess.run([
                 "/usr/bin/log", "show", "--last", "3m", "--style", "compact",
-                "--predicate", 'process == "usernoted" OR process == "UserNotificationCenter" OR subsystem BEGINSWITH "com.apple.usernotifications"',
+                "--predicate", 'process == "usernoted" OR process == "UserNotificationCenter" OR process == "NotificationCenter" OR subsystem BEGINSWITH "com.apple.usernotifications"',
             ], capture_output=True, timeout=20)
             (destination / "pingly-mac-permission.log").write_bytes(events.stdout[-24576:])
+            service = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/com.apple.notificationcenterui"], capture_output=True, timeout=10)
+            (destination / "pingly-mac-center.log").write_bytes(service.stdout + service.stderr)
+            for report in (Path.home() / "Library/Logs/DiagnosticReports").glob("NotificationCenter*.ips"):
+                (destination / "pingly-mac-center-crash.log").write_bytes(report.read_bytes()[:32768])
+                break
             raise
         finally:
             try:
