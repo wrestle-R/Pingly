@@ -32,11 +32,11 @@ def launch(binary, env, requests):
 def verify_pairing(binary, env, directory, identity):
     state = Path(env["PINGLY_QA_STATE"])
     tls = peer_context(directory, state / "certificate.pem")
-    with subprocess.Popen(
+    with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
         [binary, "--pingly-stdio", state],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=diagnostics,
         env=env,
     ) as daemon:
         watchdog = threading.Timer(35, daemon.kill)
@@ -63,6 +63,7 @@ def verify_pairing(binary, env, directory, identity):
             assert active["device_id"] == identity["device_id"]
             assert active["fingerprint"] == identity["fingerprint"]
             expect_unknown_peer_rejected(active)
+            assert call("identity")["result"] == active
             time.sleep(0.6)
             with closing(open_session(active, active["port"], tls)) as peer, peer.makefile("rb") as incoming:
                 assert read_packet(incoming, "kdeconnect.identity")["deviceId"] == active["device_id"]
@@ -99,10 +100,15 @@ def verify_pairing(binary, env, directory, identity):
             daemon.stdin.close()
             watchdog.cancel()
             try:
-                assert daemon.wait(timeout=5) == 0
+                status = daemon.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 daemon.kill()
                 raise
+            if status:
+                size = diagnostics.seek(0, os.SEEK_END)
+                diagnostics.seek(max(0, size - 8192))
+                log = diagnostics.read(8192).decode(errors="replace").strip()
+                raise RuntimeError(f"Native daemon exited with status {status} ({status & 0xffffffff:#010x})\n{log}")
 
 
 def main():
