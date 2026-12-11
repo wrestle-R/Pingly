@@ -34,6 +34,16 @@ if manifest['schema']!=1 or manifest['version']!=a.version or manifest['version_
 for key,suffix in [('android','.apk'),('linux-x86_64','-linux-x86_64.tar.gz')]:
  target=manifest['targets'][key];name='pingly-'+a.version+suffix
  if target['name']!=name or target['sha256']!=checksums[name] or target['size']!=(d/name).stat().st_size:raise SystemExit('Signed target inventory mismatch')
+preview_targets={
+ 'windows-x86_64-preview':('windows-x86_64-preview.zip','unsigned-portable'),
+ 'windows-x86_64-msix-preview':('windows-x86_64-preview.msix','unsigned-msix'),
+ 'macos-arm64-preview':('macos-arm64-preview.dmg','ad-hoc-unnotarized'),
+ 'macos-x86_64-preview':('macos-x86_64-preview.dmg','ad-hoc-unnotarized'),
+}
+for key,(suffix,signing) in preview_targets.items():
+ name=f'pingly-{a.version}-{suffix}';target=manifest['targets'].get(key,{})
+ if target.get('name')!=name or target.get('sha256')!=checksums.get(name) or target.get('size')!=(d/name).stat().st_size or target.get('status')!='preview' or target.get('platform_signing')!=signing:
+  raise SystemExit('Preview target inventory/signing-status mismatch: '+key)
 subprocess.run(['python3',str(Path(__file__).with_name('verify-android.py')),str(d/f'pingly-{a.version}.apk'),'--version',a.version,'--version-code',str(a.version_code)],check=True)
 with zipfile.ZipFile(d/f'pingly-{a.version}-android-update.zip') as bundle:
  apk=manifest['targets']['android']['name']

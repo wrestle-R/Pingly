@@ -15,6 +15,16 @@ for path in keys.iterdir():
  if path.stat().st_mode&0o077:raise SystemExit('Signing material permissions must be private')
 for name in [f'pingly-{version}-linux-x86_64.tar.gz',f'pingly-{version}-source.tar.gz','native-upstream.tar.gz','build-info.json','build-host-packages.txt']:
  shutil.copy2(source/name,out/name)
+# Preview packages are built and exercised from this same workflow checkout.
+# They have release-integrity signatures, but no Windows publisher trust or Apple notarization.
+previews=root/'release-private/previews'
+for source_name,suffix in [
+ ('Pingly-windows-x64-unsigned.msix','windows-x86_64-preview.msix'),
+ ('Pingly-windows-x64-portable.zip','windows-x86_64-preview.zip'),
+ ('Pingly-macos-arm64.dmg','macos-arm64-preview.dmg'),
+ ('Pingly-macos-x86_64.dmg','macos-x86_64-preview.dmg'),
+]:
+ shutil.copy2(previews/source_name,out/f'pingly-{version}-{suffix}')
 run([str(tools/'apksigner'),'sign','--ks',str(keys/'android-release.p12'),'--ks-pass','file:'+str(keys/'android-store-password'),'--ks-key-alias','pingora','--out',str(out/f'pingly-{version}.apk'),str(source/f'pingly-{version}-unsigned.apk')])
 run(['python3','docs/releases/tools/verify-android.py',str(out/f'pingly-{version}.apk'),'--version',version,'--version-code',str(info['version_code'])])
 cert=subprocess.check_output(['keytool','-exportcert','-keystore',str(keys/'android-release.p12'),'-alias','pingora','-storepass:file',str(keys/'android-store-password')],stderr=subprocess.DEVNULL)

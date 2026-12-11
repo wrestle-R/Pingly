@@ -4,6 +4,8 @@ Status: implementation authorized for the full Android/Linux plan; milestone com
 
 ## Product and supported release
 
+Latest owner extension (2026-12-11): release Windows x64 and macOS Apple silicon/Intel previews alongside Android and Linux. Pingly embeds Tailscale for optional cross-network pairing. Preview qualification and platform-signing limits are documented in the versioned release notes and [ADR-0006](adr/0006-desktop-previews.md). This supersedes the original OS exclusion below.
+
 Android phone + Linux laptop companion for the owner and friends. One phone and one laptop per user initially. Launch targets Hyprland, KDE Plasma and GNOME. Record tested desktop/OS versions; installation alone is not evidence of feature support.
 
 Repository stays private until the owner makes it public. Version tags build and publish Android and Linux downloads to GitHub Releases. Private-release downloads require authenticated access. README will include a tested download/install script without embedded credentials once real release artifacts exist.
@@ -21,7 +23,7 @@ Keep the repository root lean. Progress lives in local Markdown, not GitHub Issu
 
 - LAN: bidirectional notifications, text clipboard, file/photo/link sharing, phone battery and connection status, ring devices, read-only browsing of shared phone folders.
 - Bluetooth only for optional SIM calling on verified setups, including laptop microphone/speakers and explicit Answer/Decline. No automatic answering. Root is not required for the core app. Outgoing dialling is outside the initial calling milestone.
-- No touchpad, keyboard or slide control, media control, remote commands, full SMS conversation client, iOS, Windows or macOS in this release.
+- No touchpad, keyboard or slide control, media control, remote commands, full SMS conversation client or iOS.
 
 
 ## Native Slumber extension

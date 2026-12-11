@@ -13,6 +13,17 @@ for key,name in [('android',f'pingly-{a.version}.apk'),('linux-x86_64',f'pingly-
  if not f.is_file():raise SystemExit(f'Missing finished artifact: {name}')
  targets[key]={'name':name,'size':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
  if key=='android':targets[key].update(package_name='io.github.wrestle_r.pingora',signing_cert_sha256=a.android_cert.lower())
+# Separate preview keys cannot be selected by the Android or Linux updater.
+for key,suffix,trust_status in [
+ ('windows-x86_64-preview','windows-x86_64-preview.zip','unsigned-portable'),
+ ('windows-x86_64-msix-preview','windows-x86_64-preview.msix','unsigned-msix'),
+ ('macos-arm64-preview','macos-arm64-preview.dmg','ad-hoc-unnotarized'),
+ ('macos-x86_64-preview','macos-x86_64-preview.dmg','ad-hoc-unnotarized'),
+]:
+ f=a.directory/f'pingly-{a.version}-{suffix}'
+ if f.is_file():
+  with f.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
+  targets[key]={'name':f.name,'size':f.stat().st_size,'sha256':digest,'status':'preview','platform_signing':trust_status}
 m=a.directory/'pingora-update.json';m.write_text(json.dumps({'schema':1,'version':a.version,'version_code':a.version_code,'targets':targets},sort_keys=True,separators=(',',':'))+'\n')
 signature=subprocess.run(['openssl','pkeyutl','-sign','-rawin','-inkey',str(a.signing_key),'-in',str(m)],capture_output=True,check=True).stdout
 with tempfile.TemporaryDirectory() as temporary:

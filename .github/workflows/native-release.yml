@@ -25,6 +25,10 @@ concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  windows-preview:
+    uses: ./.github/workflows/windows-native-validation.yml
+  macos-preview:
+    uses: ./.github/workflows/macos-native-validation.yml
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -92,7 +96,7 @@ jobs:
           if-no-files-found: error
   sign:
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'wrestle-R/Pingly'
-    needs: build
+    needs: [build, windows-preview, macos-preview]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: native-release
@@ -107,6 +111,11 @@ jobs:
         with:
           name: native-unsigned
           path: release-private/unsigned/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: pingly-*
+          path: release-private/previews/
+          merge-multiple: true
       - name: Verify tag belongs to main
         run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
