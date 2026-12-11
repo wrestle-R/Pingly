@@ -407,6 +407,8 @@ mod system_metrics_tests {
 #[cfg(test)]
 mod clipboard_session_tests {
     use super::*;
+    use socket2::SockRef;
+    use std::net::Shutdown;
     use std::os::unix::net::UnixListener;
 
     #[test]
@@ -415,6 +417,8 @@ mod clipboard_session_tests {
             std::env::temp_dir().join(format!("pingly-clipboard-{}.sock", std::process::id()));
         let socket = UnixListener::bind(&path).unwrap();
         let reachable = local_socket_reachable(&path);
+        // A concurrent fork can inherit the listener until it execs.
+        SockRef::from(&socket).shutdown(Shutdown::Both).unwrap();
         drop(socket);
         let stale_reachable = local_socket_reachable(&path);
         fs::remove_file(path).unwrap();
