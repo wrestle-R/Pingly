@@ -477,6 +477,33 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    #[cfg(not(target_os = "linux"))]
+    if let Some(directory) = std::env::args_os().nth(2).filter(|_| {
+        std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new("--probe-installed-service"))
+    }) {
+        let directory = std::path::PathBuf::from(directory);
+        let service = service::NativeService::new(directory.join("lan"));
+        let probe = (|| {
+            service.start()?;
+            let identity = service::pairing_identity()?;
+            service.stop()?;
+            service.start()?;
+            let recovered = service::pairing_identity()?;
+            if identity["fingerprint"] != recovered["fingerprint"]
+                || service::paired_count() != Some(0)
+            {
+                return Err("The native service did not retain its identity after restart.".into());
+            }
+            tailnet::Tailnet::open(directory.join("tailnet")).probe()
+        })();
+        drop(service);
+        if let Err(error) = probe {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // A CLI probe exercises exactly the native boundary used by the webview without
     // launching a second notification daemon, changing settings or locking the session.
     if std::env::args().nth(1).as_deref() == Some("--probe-health") {
@@ -573,6 +600,19 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Pingly desktop failed to start")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                event,
+                tauri::RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                }
+            ) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<Arc<runtime::Runtime>>()
                     .stop

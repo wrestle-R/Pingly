@@ -77,6 +77,15 @@ impl Tailnet {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub fn probe(&self) -> Result<(), String> {
+        let reply = self.request(Action::Status, "")?;
+        if reply.error.is_some() || reply.status.configured || reply.status.connected {
+            return Err(ERROR.into());
+        }
+        Ok(())
+    }
+
     fn start(&self) -> Result<Helper, String> {
         let name = if cfg!(windows) {
             "pingly-tailnet.exe"
@@ -90,7 +99,13 @@ impl Tailnet {
         if !executable.is_file() && cfg!(debug_assertions) {
             executable = PathBuf::from(env!("PINGLY_BUILT_TAILNET_HELPER"));
         }
-        let mut process = Command::new(executable)
+        let mut command = Command::new(executable);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let mut process = command
             .arg("-state")
             .arg(&self.root)
             .env_remove("TS_AUTH_KEY")

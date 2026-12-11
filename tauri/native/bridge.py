@@ -34,6 +34,17 @@ int main(int argc, char *argv[])
         }
     }''')
     (source / 'daemon/pingly_stdio.cpp').write_bytes(Path(__file__).with_name('stdio.cpp').read_bytes())
+    patch('core/daemon.cpp', '#include <QDBusMetaType>', '#include <QCoreApplication>\n#include <QDBusMetaType>',
+          marker='#include <QCoreApplication>')
+    patch('core/daemon.cpp', '''    QDBusConnection::sessionBus().registerService(QStringLiteral("io.github.wrestle_r.pingora"));
+    QDBusConnection::sessionBus().registerObject(QStringLiteral("/modules/kdeconnect"), this, QDBusConnection::ExportScriptableContents);''', '''    if (!QCoreApplication::instance()->property("pinglyStatePath").isValid()) {
+        QDBusConnection::sessionBus().registerService(QStringLiteral("io.github.wrestle_r.pingora"));
+        QDBusConnection::sessionBus().registerObject(QStringLiteral("/modules/kdeconnect"), this, QDBusConnection::ExportScriptableContents);
+    }''')
+    patch('core/device.cpp', '#include <QSet>', '#include <QCoreApplication>\n#include <QSet>')
+    patch('core/device.cpp', '    QDBusConnection::sessionBus().registerObject(dbusPath(), this, QDBusConnection::ExportScriptableContents | QDBusConnection::ExportAdaptors);', '''    if (!QCoreApplication::instance()->property("pinglyStatePath").isValid()) {
+        QDBusConnection::sessionBus().registerObject(dbusPath(), this, QDBusConnection::ExportScriptableContents | QDBusConnection::ExportAdaptors);
+    }''')
     patch('core/device.h', '    Q_SCRIPTABLE void requestPairing();', '''    // Local bus adapter; the existing service owns authenticated TLS sessions.
     Q_SCRIPTABLE bool sendEnvelope(const QString &json);
     Q_SCRIPTABLE QStringList takeEnvelopes();

@@ -12,6 +12,8 @@ on:
       - 'tauri/native/provision-craft.py'
       - 'tauri/native/source.json'
       - 'tauri/native/stdio.cpp'
+      - 'tauri/native/package-desktop.py'
+      - 'tauri/src-tauri/**'
       - 'docs/releases/tools/test-native-stdio.py'
       - 'docs/releases/tools/native_pair_fixture.py'
 
@@ -21,7 +23,7 @@ permissions:
 jobs:
   native-daemon:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,3 +46,40 @@ jobs:
           curl --fail --location --retry 3 "$source_url" --output "$archive"
           python3 tauri/native/prepare.py "$archive"
           python3 docs/releases/tools/test-native-stdio.py tauri/target/native/build/bin/kdeconnectd
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/frontend/package-lock.json
+      - name: Assemble and test the macOS disk image
+        shell: bash
+        run: |
+          npm --prefix tauri/frontend ci --no-audit --no-fund
+          npm --prefix tauri/frontend run build
+          cargo build --manifest-path tauri/src-tauri/Cargo.toml --locked --release --features custom-protocol
+          helper="$RUNNER_TEMP/pingly-tailnet"
+          (cd tauri/native/tailnet && CGO_ENABLED=0 go build -mod=readonly -tags ts_omit_logtail -trimpath -ldflags='-s -w' -o "$helper" ./cmd/pingly-tailnet)
+          stage="$RUNNER_TEMP/Pingly Mac"
+          python3 tauri/native/package-desktop.py --app tauri/src-tauri/target/release/pingora-desktop \
+            --helper "$helper" --daemon tauri/target/native/build/bin/kdeconnectd \
+            --craft "$RUNNER_TEMP/pingly-craft" --output "$stage"
+          ln -s /Applications "$stage/Applications"
+          image="$RUNNER_TEMP/Pingly-macos-arm64.dmg"
+          hdiutil create -volname Pingly -srcfolder "$stage" -format UDZO "$image"
+          mount="$RUNNER_TEMP/pingly-mounted"
+          hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/Pingly.app"
+          native="$mount/Pingly.app/Contents/MacOS"
+          python3 docs/releases/tools/test-native-stdio.py "$native/native/kdeconnectd"
+          python3 -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' \
+            "$native/pingora-desktop" --probe-installed-service "$RUNNER_TEMP/Pingly probe state"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pingly-macos-arm64-adhoc
+          path: ${{ runner.temp }}/Pingly-macos-arm64.dmg
+          if-no-files-found: error

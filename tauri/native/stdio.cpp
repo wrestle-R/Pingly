@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -145,6 +146,14 @@ int runPinglyStdio(int argc, char **argv)
     qputenv("SOLID_DISABLE_KDECONNECT", "1");
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("pingora.daemon"));
+    const QDir executable(QCoreApplication::applicationDirPath());
+    if (executable.exists(QStringLiteral("plugins/tls"))) {
+        QCoreApplication::setLibraryPaths({executable.filePath(QStringLiteral("plugins"))});
+#ifdef Q_OS_MACOS
+        // Qt's OpenSSL backend consults this during its runtime library search.
+        qputenv("DYLD_LIBRARY_PATH", QFile::encodeName(executable.filePath(QStringLiteral("lib"))));
+#endif
+    }
     // QCoreApplication decodes process arguments without losing Windows file names.
     const auto state = app.arguments().value(2);
     if (!QDir::isAbsolutePath(state) || !QDir().mkpath(state)) {
