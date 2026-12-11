@@ -2,8 +2,12 @@
 """Approve Pingly's synthetic notification test through the normal Mac prompt."""
 
 from pathlib import Path
+import importlib.util
+import os
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -38,17 +42,16 @@ end tell
 '''
 
 
-def main():
-    binary = Path(sys.argv[1]).resolve(strict=True)
+def probe_delivery(binary):
     last_error = ""
     with subprocess.Popen([str(binary), "--probe-notification-delivery"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as probe:
         try:
-            deadline = time.monotonic() + 60
+            deadline = time.monotonic() + 90
             while probe.poll() is None and time.monotonic() < deadline:
                 try:
                     result = subprocess.run(["/usr/bin/osascript", "-e", ALLOW],
-                                            capture_output=True, text=True, timeout=5)
+                                            capture_output=True, text=True, timeout=10)
                     if result.returncode:
                         last_error = result.stderr.strip()
                 except subprocess.TimeoutExpired:
@@ -65,6 +68,39 @@ def main():
                 probe.kill()
                 probe.wait(timeout=5)
     print("Pingly's native notification reached Mac Notification Center and was removed.")
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    spec = importlib.util.spec_from_file_location("window_probe", Path(__file__).with_name("test-desktop-window.py"))
+    window = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(window)
+    # Keep a real, foreground Pingly application registered while its second
+    # process exercises the same bundle's notification API.
+    with tempfile.TemporaryDirectory(prefix="pingly-notification-") as temporary, subprocess.Popen(
+        [str(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    ) as gui:
+        try:
+            source = Path(temporary) / "foreground.swift"
+            source.write_text(window.MAC_PROBE.replace("{ exit(0) }", "{ NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps]); exit(0) }"))
+            subprocess.run(["/usr/bin/swift", str(source), str(gui.pid)], check=True, timeout=60)
+            probe_delivery(binary)
+        except Exception as failure:
+            destination = Path(os.environ.get("RUNNER_TEMP", temporary))
+            subprocess.run(["/usr/sbin/screencapture", "-x", str(destination / "pingly-mac-notification.png")],
+                           capture_output=True, timeout=10)
+            (destination / "pingly-mac-notification.txt").write_text(str(failure))
+            raise
+        finally:
+            try:
+                os.killpg(gui.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                gui.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                gui.kill()
+                gui.wait(timeout=5)
 
 
 if __name__ == "__main__":

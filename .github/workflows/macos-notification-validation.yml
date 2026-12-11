@@ -1,0 +1,63 @@
+name: macOS notification delivery
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Native Mac QA run containing the disk image
+        type: string
+        required: true
+      architecture:
+        description: Candidate architecture
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
+  push:
+    branches: [qa/pingly-embedded-tailnet]
+    paths: ['.github/workflows/macos-notification-validation.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notification:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the producer workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .path)" = .github/workflows/macos-native-validation.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_branch)" = qa/pingly-embedded-tailnet
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pingly-macos-${{ inputs.architecture }}-adhoc
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pingly-image
+      - name: Mount and test native notification delivery
+        env:
+          PINGLY_ARCH: ${{ inputs.architecture }}
+        run: |
+          mount="$RUNNER_TEMP/pingly-mounted"
+          python3 docs/releases/tools/mount-macos-image.py "$RUNNER_TEMP/pingly-image/Pingly-macos-$PINGLY_ARCH.dmg" "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/Pingly.app"
+          lipo "$mount/Pingly.app/Contents/MacOS/pingora-desktop" -verify_arch "$PINGLY_ARCH"
+          python3 docs/releases/tools/test-macos-notifications.py "$mount/Pingly.app/Contents/MacOS/pingora-desktop"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-notification-${{ inputs.architecture }}-diagnostics
+          path: |
+            ${{ runner.temp }}/pingly-mac-notification.png
+            ${{ runner.temp }}/pingly-mac-notification.txt
+          if-no-files-found: ignore
+          retention-days: 7
