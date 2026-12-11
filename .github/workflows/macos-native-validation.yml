@@ -90,7 +90,7 @@ jobs:
           codesign --verify --deep --strict "$mount/Pingly.app"
           contents="$mount/Pingly.app/Contents"
           for binary in "$contents/MacOS/pingora-desktop" "$contents/Helpers/kdeconnectd" "$contents/Helpers/pingly-tailnet"; do
-            lipo -verify_arch "$PINGLY_MAC_ARCH" "$binary"
+            lipo "$binary" -verify_arch "$PINGLY_MAC_ARCH"
           done
           python3 docs/releases/tools/test-native-stdio.py "$contents/Helpers/kdeconnectd"
           python3 -c 'import subprocess,sys; subprocess.run(sys.argv[1:], check=True, timeout=20)' \
