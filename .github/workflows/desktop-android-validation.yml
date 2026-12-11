@@ -1,0 +1,112 @@
+name: Packaged desktop and Android interoperability
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/pingly-embedded-tailnet]
+    paths:
+      - '.github/workflows/desktop-android-validation.yml'
+      - 'docs/releases/tools/test-android-native.py'
+      - 'docs/releases/tools/run-hosted-android.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  interop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            desktop_run: 48749596420
+            artifact: pingly-windows-x64-unsigned
+          - os: macos-15-intel
+            desktop_run: 48749596551
+            artifact: pingly-macos-x86_64-adhoc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify candidate provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RUN: ${{ matrix.desktop_run }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DESKTOP_RUN" --jq .head_sha)" = fdccb6ba589e3f84cafb647bbcd0f0cc0595ab9c
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48749299409" --jq .head_sha)" = 8836961a742f0d1d4665eb838d26344fb308215d
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.desktop_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pingly-desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-fixture-for-emulator
+          run-id: 48749299409
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pingly-android
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '15859902'
+          log-accepted-android-sdk-licenses: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - name: Prepare the Windows package and isolated control fixture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $makeappx = Get-ChildItem "$sdk/*/x64/makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $msix = Get-ChildItem "$env:RUNNER_TEMP/pingly-desktop/*.msix" | Select-Object -First 1
+          & $makeappx.FullName unpack /p $msix.FullName /d "$env:RUNNER_TEMP/pingly-unpacked" /o
+          "PINGLY_TEST_DAEMON=$env:RUNNER_TEMP/pingly-unpacked/native/kdeconnectd.exe" | Out-File $env:GITHUB_ENV -Append
+          "PINGLY_TEST_FIXTURE=$env:RUNNER_TEMP/pingly-android-fixture.exe" | Out-File $env:GITHUB_ENV -Append
+          Push-Location tauri/native/tailnet
+          try {
+            $env:CGO_ENABLED = '0'
+            go test -c -mod=readonly -tags ts_omit_logtail -o "$env:RUNNER_TEMP/pingly-android-fixture.exe" ./node
+          } finally { Pop-Location }
+      - name: Mount the Mac package and build the isolated control fixture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          image="$RUNNER_TEMP/pingly-desktop/Pingly-macos-x86_64.dmg"
+          mount="$RUNNER_TEMP/pingly-mounted"
+          hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount"
+          echo "PINGLY_TEST_DAEMON=$mount/Pingly.app/Contents/Helpers/kdeconnectd" >> "$GITHUB_ENV"
+          echo "PINGLY_TEST_FIXTURE=$RUNNER_TEMP/pingly-android-fixture" >> "$GITHUB_ENV"
+          (cd tauri/native/tailnet && CGO_ENABLED=0 go test -c -mod=readonly -tags ts_omit_logtail -o "$RUNNER_TEMP/pingly-android-fixture" ./node)
+      - name: Pair Android and exercise sharing with the packaged native service
+        shell: bash
+        run: |
+          pingly_python=python
+          if [ "$RUNNER_OS" = macOS ]; then pingly_python=python3; fi
+          "$pingly_python" docs/releases/tools/run-hosted-android.py --daemon "$PINGLY_TEST_DAEMON" \
+            --fixture "$PINGLY_TEST_FIXTURE" --apk-directory "$RUNNER_TEMP/pingly-android"
+      - name: Unmount the Mac image
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          if mount | grep -Fq "$RUNNER_TEMP/pingly-mounted"; then
+            hdiutil detach "$RUNNER_TEMP/pingly-mounted"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: desktop-android-${{ matrix.os }}-diagnostics
+          path: ${{ runner.temp }}/pingly-emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
