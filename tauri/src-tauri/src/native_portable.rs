@@ -152,10 +152,8 @@ mod platform {
             return Err("macOS did not return a notification identifier.".into());
         };
         let contains = || {
-            mac_usernotifications::block_on_main(
-                mac_usernotifications::get_delivered_notification_ids(),
-            )
-            .contains(&id)
+            mac_usernotifications::block_on(mac_usernotifications::get_delivered_notification_ids())
+                .contains(&id)
         };
         let mut delivered = false;
         for _ in 0..40 {

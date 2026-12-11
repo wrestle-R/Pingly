@@ -12,6 +12,10 @@ on:
         type: choice
         options: [arm64, x86_64]
         default: arm64
+      rebuild_app:
+        description: Rebuild only the app while reusing matching native package helpers
+        type: boolean
+        default: false
   push:
     branches: [qa/pingly-embedded-tailnet]
     paths: ['.github/workflows/macos-notification-validation.yml']
@@ -24,7 +28,7 @@ jobs:
   notification:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,12 +40,35 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .path)" = .github/workflows/macos-native-validation.yml
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_branch)" = qa/pingly-embedded-tailnet
+          if [ '${{ inputs.rebuild_app }}' = true ]; then
+            source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)"
+            tauri_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source" --jq '.tree[] | select(.path == "tauri") | .sha')"
+            native_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$tauri_tree" --jq '.tree[] | select(.path == "native") | .sha')"
+            test "$native_tree" = "$(git rev-parse HEAD:tauri/native)"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pingly-macos-${{ inputs.architecture }}-adhoc
           run-id: ${{ inputs.candidate_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pingly-image
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: inputs.rebuild_app
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tauri/frontend/package-lock.json
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: inputs.rebuild_app
+        with:
+          go-version-file: tauri/native/tailnet/go.mod
+          cache-dependency-path: tauri/native/tailnet/go.sum
+      - name: Rebuild the app with matching packaged native helpers
+        if: inputs.rebuild_app
+        run: |
+          npm --prefix tauri/frontend ci --no-audit --no-fund
+          npm --prefix tauri/frontend run build
+          cargo build --manifest-path tauri/src-tauri/Cargo.toml --locked --release --features custom-protocol
       - name: Mount and test native notification delivery
         env:
           PINGLY_ARCH: ${{ inputs.architecture }}
@@ -52,7 +79,12 @@ jobs:
           codesign --verify --deep --strict "$mount/Pingly.app"
           lipo "$mount/Pingly.app/Contents/MacOS/pingora-desktop" -verify_arch "$PINGLY_ARCH"
           ditto "$mount/Pingly.app" /Applications/Pingly.app
+          if [ '${{ inputs.rebuild_app }}' = true ]; then
+            cp tauri/src-tauri/target/release/pingora-desktop /Applications/Pingly.app/Contents/MacOS/pingora-desktop
+            codesign --force --sign - /Applications/Pingly.app
+          fi
           codesign --verify --deep --strict /Applications/Pingly.app
+          lipo /Applications/Pingly.app/Contents/MacOS/pingora-desktop -verify_arch "$PINGLY_ARCH"
           python3 docs/releases/tools/test-macos-notifications.py /Applications/Pingly.app/Contents/MacOS/pingora-desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

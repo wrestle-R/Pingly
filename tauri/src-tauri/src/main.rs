@@ -488,7 +488,33 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
+    {
+        // Notification authorization belongs to the launched application.
+        // Exercise the API with AppKit running, just as the normal app does.
+        let code = tauri::Builder::default()
+            .build(tauri::generate_context!())
+            .expect("Pingly notification probe failed to start")
+            .run_return(|app, event| {
+                if matches!(event, tauri::RunEvent::Ready) {
+                    let app = app.clone();
+                    std::thread::spawn(move || match native::probe_notification_delivery() {
+                        Ok(()) => {
+                            println!("Pingly notification delivery and removal verified.");
+                            app.exit(0);
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            app.exit(1);
+                        }
+                    });
+                }
+            });
+        std::process::exit(code);
+    }
+    #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
     {
