@@ -49,6 +49,6 @@ jobs:
         if: always()
         with:
           name: windows-notification-permission-diagnostics
-          path: ${{ runner.temp }}/pingly-windows-permission.txt
+          path: ${{ runner.temp }}/pingly-windows-permission*.txt
           if-no-files-found: ignore
           retention-days: 7

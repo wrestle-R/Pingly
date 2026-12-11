@@ -48,6 +48,7 @@ try {
       Write-Output 'The installed Pingly Settings flow obtained Windows notification listener permission.'
       exit 0
     }
+    if ($labels -contains 'Windows did not grant notification access.') { break }
     foreach ($dialog in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $all)) {
       if ($dialog.Current.ProcessId -eq $app.Id) { continue }
       $text = @(Elements $dialog | ForEach-Object { $_.Current.Name }) -join ' '
@@ -61,6 +62,26 @@ try {
 } catch {
   if ($window) {
     @(Elements $window | ForEach-Object { $_.Current.Name }) | Set-Content "$env:RUNNER_TEMP/pingly-windows-permission.txt"
+  }
+  $diagnostics = @()
+  $diagnostics += (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version | Format-List | Out-String)
+  foreach ($path in @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy',
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener',
+    ('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener\' + $AppId.Split('!')[0])
+  )) {
+    if (Test-Path $path) { $diagnostics += (Get-ItemProperty $path | Format-List | Out-String) }
+  }
+  $diagnostics += (Get-Service -Name camsvc, WpnService -ErrorAction SilentlyContinue | Format-Table | Out-String)
+  $diagnostics | Set-Content "$env:RUNNER_TEMP/pingly-windows-permission-os.txt"
+  Start-Process 'ms-settings:privacy-notifications'
+  Start-Sleep -Seconds 8
+  foreach ($settings in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $all)) {
+    if ($settings.Current.Name -eq 'Settings') {
+      @(Elements $settings | ForEach-Object { $_.Current.Name }) | Set-Content "$env:RUNNER_TEMP/pingly-windows-permission-settings.txt"
+    }
   }
   throw
 } finally {
