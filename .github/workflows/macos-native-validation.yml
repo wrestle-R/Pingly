@@ -9,9 +9,11 @@ on:
       - '.github/workflows/macos-native-validation.yml'
       - 'tauri/native/bridge.py'
       - 'tauri/native/prepare.py'
+      - 'tauri/native/provision-craft.py'
       - 'tauri/native/source.json'
       - 'tauri/native/stdio.cpp'
       - 'docs/releases/tools/test-native-stdio.py'
+      - 'docs/releases/tools/native_pair_fixture.py'
 
 permissions:
   contents: read
@@ -27,32 +29,8 @@ jobs:
       - name: Provision Qt and KDE Frameworks dependencies
         shell: bash
         run: |
-          unset ANDROID_SDK_ROOT ANDROID_NDK
-          craft_revision=a1156faaa0ab9cbe72575256831d0203a54f96cc
-          blueprints_revision=94f266956c5f8ec6618e6114f590681579f75c39
-          checkout="$RUNNER_TEMP/pingly-craft-source"
           root="$RUNNER_TEMP/pingly-craft"
-          git init "$checkout"
-          git -C "$checkout" fetch --depth 1 https://github.com/KDE/craft.git "$craft_revision"
-          git -C "$checkout" checkout --detach FETCH_HEAD
-          python3 - "$checkout" "$craft_revision" "$blueprints_revision" <<'PY'
-          from pathlib import Path
-          import sys
-
-          checkout, craft, blueprints = sys.argv[1:]
-          for package, repo, revision in (
-              ('craft-core', 'craft', craft),
-              ('craft-blueprints-kde', 'craft-blueprints-kde', blueprints),
-          ):
-              recipe = Path(checkout) / 'blueprints/craft' / package / (package + '.py')
-              original = f'https://invent.kde.org/packaging/{repo}.git|{{ver}}|'
-              pinned = f'https://github.com/KDE/{repo}.git||{revision}'
-              content = recipe.read_text()
-              if original not in content:
-                  raise SystemExit(f'Unexpected upstream recipe {recipe}')
-              recipe.write_text(content.replace(original, pinned))
-          PY
-          python3 "$checkout/setup/CraftBootstrap.py" --prefix "$root" --localDev "$checkout" --use-defaults
+          python3 tauri/native/provision-craft.py "$root"
           source "$root/craft/craftenv.sh"
           craft --install-deps kdeconnect-kde
       - name: Build and run Pingly's pinned native service

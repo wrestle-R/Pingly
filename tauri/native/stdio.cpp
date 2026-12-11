@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -144,6 +145,12 @@ int runPinglyStdio(int argc, char **argv)
     qputenv("SOLID_DISABLE_KDECONNECT", "1");
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("pingora.daemon"));
+    // QCoreApplication decodes process arguments without losing Windows file names.
+    const auto state = app.arguments().value(2);
+    if (!QDir::isAbsolutePath(state) || !QDir().mkpath(state)) {
+        return 1;
+    }
+    app.setProperty("pinglyStatePath", state);
     PinglyDaemon daemon;
     std::thread input([&] {
         QByteArray line;

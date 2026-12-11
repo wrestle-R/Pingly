@@ -21,8 +21,17 @@ def apply(source: Path):
 
 int main(int argc, char *argv[])
 {
-    if (argc == 2 && qstrcmp(argv[1], "--pingly-stdio") == 0) {
+    if (argc == 3 && qstrcmp(argv[1], "--pingly-stdio") == 0) {
         return runPinglyStdio(argc, argv);
+    }''')
+    patch('core/kdeconnectconfig.cpp', '#include <QDBusConnection>', '#include <QCoreApplication>\n#include <QDBusConnection>')
+    patch('core/kdeconnectconfig.cpp', 'QDir KdeConnectConfig::baseConfigDir()\n{', '''QDir KdeConnectConfig::baseConfigDir()
+{
+    if (const auto *app = QCoreApplication::instance()) {
+        const auto state = app->property("pinglyStatePath").toString();
+        if (!state.isEmpty()) {
+            return QDir(state);
+        }
     }''')
     (source / 'daemon/pingly_stdio.cpp').write_bytes(Path(__file__).with_name('stdio.cpp').read_bytes())
     patch('core/device.h', '    Q_SCRIPTABLE void requestPairing();', '''    // Local bus adapter; the existing service owns authenticated TLS sessions.

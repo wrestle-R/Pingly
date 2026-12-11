@@ -62,6 +62,7 @@ pub struct Snapshot {
     pub history: Vec<Notice>,
     pub battery: BTreeMap<String, Value>,
     pub clipboard_available: bool,
+    pub desktop_notification_sharing: bool,
     pub private_hidden: bool,
     pub transfers: Vec<crate::transfers::Offer>,
     pub folders: BTreeMap<String, Value>,
@@ -176,7 +177,7 @@ impl Runtime {
             json!({"schema":1,"app_version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"paired_feature_sessions":l.sessions.len(),"retained_entries":s.history.len(),"pending_dismissals":s.pending_dismissals.len(),"notification_observer_available":l.observing,"native_service_available":service::paired_count().is_some(),"transport_error_count":l.errors,"sharing_paused_count":s.policies.values().filter(|p|p.paused).count(),"private_payloads_included":false}),
         )
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn desktop_observation_enabled(&self) -> bool {
         self.store.lock().ok().is_some_and(|s| {
             s.policies
@@ -184,7 +185,7 @@ impl Runtime {
                 .any(|p| p.allows(Feature::Notifications) && !p.desktop_apps.is_empty())
         })
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn desktop_app_selected(&self, app: &str) -> bool {
         self.store.lock().ok().is_some_and(|s| {
             s.policies.values().any(|p| {
@@ -193,13 +194,13 @@ impl Runtime {
             })
         })
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn observer_health(&self, active: bool) {
         if let Ok(mut l) = self.live.lock() {
             l.observing = active;
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn desktop_notice(&self, mut notice: Notice, native_id: u32) {
         if !notice.sanitize() {
             return;
@@ -240,7 +241,7 @@ impl Runtime {
             }
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn desktop_removed(&self, source: &str) {
         let item = self
             .live
@@ -291,7 +292,7 @@ impl Runtime {
             self.send(id, "notice", data).ok();
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     fn desktop_dismiss(&self, data: &Value) -> &'static str {
         if !unlocked() {
             return "locked";
@@ -310,25 +311,30 @@ impl Runtime {
         if data["action"].as_str() != Some("dismiss") {
             return "unavailable";
         }
-        let result = dbus::blocking::Connection::new_session().and_then(|c| {
-            c.with_proxy(
-                "org.freedesktop.Notifications",
-                "/org/freedesktop/Notifications",
-                Duration::from_secs(2),
-            )
-            .method_call::<(), _, _, _>(
-                "org.freedesktop.Notifications",
-                "CloseNotification",
-                (id,),
-            )
-        });
-        if result.is_ok() {
+        #[cfg(windows)]
+        let requested = crate::observe::dismiss(id, &notice.version);
+        #[cfg(target_os = "linux")]
+        let requested = dbus::blocking::Connection::new_session()
+            .and_then(|c| {
+                c.with_proxy(
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    Duration::from_secs(2),
+                )
+                .method_call::<(), _, _, _>(
+                    "org.freedesktop.Notifications",
+                    "CloseNotification",
+                    (id,),
+                )
+            })
+            .is_ok();
+        if requested {
             "requested"
         } else {
             "unavailable"
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     fn desktop_dismiss(&self, _: &Value) -> &'static str {
         "unavailable"
     }
@@ -443,6 +449,7 @@ impl Runtime {
             history,
             battery: live.battery.clone(),
             clipboard_available: !hidden && live.clipboard.is_some(),
+            desktop_notification_sharing: !cfg!(target_os = "macos"),
             private_hidden: hidden,
             transfers: if hidden || query.is_some() {
                 vec![]

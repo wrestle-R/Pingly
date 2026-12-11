@@ -2,7 +2,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Mutex},
     time::Duration,
@@ -13,8 +13,9 @@ const UNAVAILABLE: &str =
 const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
 
-#[derive(Default)]
-pub struct NativeService;
+pub struct NativeService {
+    state_directory: PathBuf,
+}
 
 struct Call {
     request: Value,
@@ -34,7 +35,7 @@ impl Drop for Service {
 }
 
 impl Service {
-    fn launch() -> Result<Self, String> {
+    fn launch(state_directory: &Path) -> Result<Self, String> {
         let name = if cfg!(windows) {
             "kdeconnectd.exe"
         } else {
@@ -59,6 +60,7 @@ impl Service {
         }
         let child = command
             .arg("--pingly-stdio")
+            .arg(state_directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -112,6 +114,10 @@ impl Service {
 }
 
 impl NativeService {
+    pub fn new(state_directory: PathBuf) -> Self {
+        Self { state_directory }
+    }
+
     pub fn start(&self) -> Result<(), String> {
         let mut slot = SERVICE.lock().map_err(|_| UNAVAILABLE)?;
         if slot
@@ -121,7 +127,7 @@ impl NativeService {
             return Ok(());
         }
         *slot = None;
-        let service = Service::launch()?;
+        let service = Service::launch(&self.state_directory)?;
         let response = service.call(json!({"action": "paired_count"}))?;
         if response.get("result").and_then(Value::as_u64).is_none() {
             return Err(UNAVAILABLE.into());

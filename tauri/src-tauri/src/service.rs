@@ -15,6 +15,10 @@ const DAEMON: &str = "org.kde.kdeconnect.daemon";
 pub struct NativeService(Mutex<Option<Child>>);
 
 impl NativeService {
+    pub fn new(_: std::path::PathBuf) -> Self {
+        Self::default()
+    }
+
     pub fn start(&self) -> Result<(), String> {
         let mut child = self
             .0

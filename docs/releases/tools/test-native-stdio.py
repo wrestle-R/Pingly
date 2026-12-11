@@ -3,15 +3,22 @@
 
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+
+from native_pair_fixture import (
+    PEER, expect_unknown_peer_rejected, open_session, packet, peer_context, read_packet,
+)
 
 
 def launch(binary, env, requests):
     process = subprocess.run(
-        [binary, "--pingly-stdio"],
+        [binary, "--pingly-stdio", env["PINGLY_QA_STATE"]],
         input=b"".join(json.dumps(request).encode() + b"\n" for request in requests),
         env=env,
         capture_output=True,
@@ -20,6 +27,82 @@ def launch(binary, env, requests):
     if process.returncode != 0:
         raise RuntimeError(f"Native daemon exited with status {process.returncode}")
     return [json.loads(line) for line in process.stdout.splitlines()]
+
+
+def verify_pairing(binary, env, directory, identity):
+    state = Path(env["PINGLY_QA_STATE"])
+    tls = peer_context(directory, state / "certificate.pem")
+    with subprocess.Popen(
+        [binary, "--pingly-stdio", state],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    ) as daemon:
+        watchdog = threading.Timer(35, daemon.kill)
+        watchdog.start()
+
+        def call(action, **fields):
+            daemon.stdin.write(json.dumps(dict(action=action, **fields)).encode() + b"\n")
+            daemon.stdin.flush()
+            reply = daemon.stdout.readline(1024 * 1024)
+            assert reply.endswith(b"\n"), "Daemon did not return a complete reply"
+            return json.loads(reply)
+
+        def wait_for(field, value):
+            for _ in range(30):
+                peers = call("peers")["result"]
+                peer = next((peer for peer in peers if peer["id"] == PEER), None)
+                if peer and peer[field] == value:
+                    return peer
+                time.sleep(0.1)
+            raise AssertionError(f"Expected {field} to become {value}")
+
+        try:
+            active = call("identity")["result"]
+            assert active["device_id"] == identity["device_id"]
+            assert active["fingerprint"] == identity["fingerprint"]
+            expect_unknown_peer_rejected(active)
+            time.sleep(0.6)
+            with closing(open_session(active, active["port"], tls)) as peer, peer.makefile("rb") as incoming:
+                assert read_packet(incoming, "kdeconnect.identity")["deviceId"] == active["device_id"]
+                wait_for("paired", False)
+                assert "error" in call("send", id=PEER, envelope='{"text":"unapproved"}')
+                peer.sendall(packet("kdeconnect.pair", {"pair": True, "timestamp": int(time.time())}))
+                verification = wait_for("requested_by_peer", True)["verification"]
+                assert verification
+                assert "error" in call("pairing", id=PEER, operation="accept", verification="wrong")
+                assert call("pairing", id=PEER, operation="accept", verification=verification) == {"result": None}
+                assert read_packet(incoming, "kdeconnect.pair")["pair"] is True
+                wait_for("paired", True)
+            wait_for("reachable", False)
+            time.sleep(0.6)
+            with closing(open_session(active, active["trusted_port"], tls)) as peer, peer.makefile("rb") as incoming:
+                assert read_packet(incoming, "kdeconnect.identity")["deviceId"] == active["device_id"]
+                wait_for("reachable", True)
+                envelope = '{"text":"transfer over the trusted port"}'
+                assert call("send", id=PEER, envelope=envelope) == {"result": None}
+                assert read_packet(incoming, "pingora.envelope")["json"] == envelope
+                peer.sendall(packet("pingora.envelope", {"json": envelope}))
+                for _ in range(30):
+                    inbox = call("take", id=PEER)["result"]
+                    if inbox:
+                        assert inbox == [envelope]
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("Paired fixture did not deliver its incoming envelope")
+                assert call("pairing", id=PEER, operation="unpair") == {"result": None}
+                assert read_packet(incoming, "kdeconnect.pair")["pair"] is False
+            expect_unknown_peer_rejected(active)
+        finally:
+            daemon.stdin.close()
+            watchdog.cancel()
+            try:
+                assert daemon.wait(timeout=5) == 0
+            except subprocess.TimeoutExpired:
+                daemon.kill()
+                raise
 
 
 def main():
@@ -32,6 +115,8 @@ def main():
             XDG_CONFIG_HOME=str(root / "config"),
             XDG_DATA_HOME=str(root / "data"),
             DBUS_SESSION_BUS_ADDRESS=f"unix:path={root / 'missing-bus'}",
+            PINGLY_QA_STATE=str(root / "pairing state"),
+            KDECONNECT_DISABLE_UDP_BROADCAST="1",
         )
         if sys.platform == "win32":
             env.update(USERPROFILE=isolated, APPDATA=isolated, LOCALAPPDATA=isolated)
@@ -57,7 +142,8 @@ def main():
         (resumed,) = launch(binary, env, [{"action": "identity"}])
         assert resumed["result"]["device_id"] == data["device_id"]
         assert resumed["result"]["fingerprint"] == data["fingerprint"]
-    print("Native service handled requests without D-Bus, rejected an unknown peer and retained its identity across restarts.")
+        verify_pairing(binary, env, root, data)
+    print("Native service retained its identity, enforced matching pairing codes, sent and received over the trusted port, and rejected the peer after unpairing.")
 
 
 if __name__ == "__main__":

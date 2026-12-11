@@ -9,7 +9,8 @@ mod clipboard_image;
 mod model;
 #[cfg_attr(not(target_os = "linux"), path = "native_portable.rs")]
 mod native;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "observe_windows.rs")]
 mod observe;
 mod runtime;
 #[cfg_attr(not(target_os = "linux"), path = "service_portable.rs")]
@@ -310,6 +311,13 @@ async fn export_diagnostics(state: State<'_, Arc<runtime::Runtime>>) -> Result<(
 }
 #[tauri::command]
 async fn desktop_apps() -> Result<Vec<(String, String)>, String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(observe::apps)
+        .await
+        .map_err(|_| "Could not list desktop apps")?;
+    #[cfg(target_os = "macos")]
+    return Err("macOS notification sharing runs from your phone to this Mac.".into());
+    #[cfg(target_os = "linux")]
     tauri::async_runtime::spawn_blocking(|| {
         let mut apps = std::collections::BTreeMap::new();
         let mut paths = vec![std::path::PathBuf::from("/usr/share/applications")];
@@ -351,6 +359,38 @@ async fn desktop_apps() -> Result<Vec<(String, String)>, String> {
     })
     .await
     .map_err(|_| "Could not list desktop apps")?
+}
+
+#[tauri::command]
+fn desktop_notification_permission_platform() -> Option<&'static str> {
+    match std::env::consts::OS {
+        "windows" => Some("windows"),
+        "macos" => Some("macos"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn request_desktop_notification_permission(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    return observe::request_permission(app).await;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        return match tauri::async_runtime::spawn_blocking(notify_rust::request_auth_blocking)
+            .await
+            .map_err(|_| "Could not request macOS notification permission")?
+        {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("Allow Pingly notifications in macOS System Settings.".into()),
+            Err(_) => Err("macOS could not request permission for this Pingly app.".into()),
+        };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        Err("No extra notification permission is needed on this desktop.".into())
+    }
 }
 
 #[tauri::command]
@@ -467,7 +507,6 @@ fn main() {
                 window.hide().ok();
             }
         })
-        .manage(Arc::new(service::NativeService::default()))
         .setup(|app| {
             #[cfg(target_os = "linux")]
             system::start_metrics();
@@ -476,10 +515,6 @@ fn main() {
                     window.hide().ok();
                 }
             }
-            let lan = app.state::<Arc<service::NativeService>>().inner().clone();
-            std::thread::spawn(move || {
-                let _ = lan.start();
-            });
             // Minimal Linux profiles may not define XDG_DOWNLOAD_DIR yet.
             let downloads = app
                 .path()
@@ -490,12 +525,17 @@ fn main() {
             #[cfg(windows)]
             let data_dir = app.path().app_local_data_dir()?;
             let tailnet = Arc::new(tailnet::Tailnet::open(data_dir.join("tailnet")));
-            app.manage(Arc::clone(&tailnet));
-            std::thread::spawn(move || tailnet.resume());
+            let lan = Arc::new(service::NativeService::new(data_dir.join("lan")));
             let runtime = runtime::Runtime::open(data_dir, downloads.join("Pingly"))
                 .map_err(std::io::Error::other)?;
+            app.manage(Arc::clone(&lan));
+            std::thread::spawn(move || {
+                let _ = lan.start();
+            });
+            app.manage(Arc::clone(&tailnet));
+            std::thread::spawn(move || tailnet.resume());
             runtime.set_native(native::start(Arc::clone(&runtime), app.handle().clone()));
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             observe::start(Arc::clone(&runtime));
             app.manage(Arc::clone(&runtime));
             std::thread::spawn(move || runtime.run());
@@ -521,6 +561,8 @@ fn main() {
             diagnostics,
             export_diagnostics,
             desktop_apps,
+            desktop_notification_permission_platform,
+            request_desktop_notification_permission,
             calls_snapshot,
             calls_settings,
             call_action,

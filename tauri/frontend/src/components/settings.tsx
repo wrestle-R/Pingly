@@ -269,6 +269,12 @@ function Updates() {
 }
 export function Settings() {
   const [diagnostics, setDiagnostics] = useState("");
+  const notificationPlatform = usePoll<"windows" | "macos" | null>(
+    "desktop_notification_permission_platform",
+    {},
+    null,
+  );
+  const [notificationAccess, setNotificationAccess] = useState("");
   return (
     <div className="flex flex-col gap-6">
       <Panel title="Background connection" description="Closing the window keeps sharing connected. Open Pingly again from your application menu. Quitting stops the connection until you reopen it.">
@@ -276,6 +282,21 @@ export function Settings() {
       </Panel>
       <Updates />
       <TailnetSetup />
+      {notificationPlatform.data && (
+        <Panel
+          title={notificationPlatform.data === "windows" ? "Windows notifications" : "Mac notifications"}
+          description={notificationPlatform.data === "windows"
+            ? "Allow Windows notification access to share notifications with your paired phones. Choose which apps can share in Sharing."
+            : "Allow Pingly to show notifications from your paired phone in Notification Center."}
+        >
+          <Action action={async () => {
+            setNotificationAccess("");
+            await invoke("request_desktop_notification_permission");
+            setNotificationAccess("Notification permission granted.");
+          }}>Allow notification access</Action>
+          <Message>{notificationAccess}</Message>
+        </Panel>
+      )}
       <Panel
         title="Connection diagnostics"
         description="A small, redacted report for troubleshooting. Private notification and clipboard content stay out."

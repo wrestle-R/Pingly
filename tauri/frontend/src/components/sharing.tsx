@@ -220,6 +220,7 @@ function SharingPeer({
         </CollapsibleContent>
       </Collapsible>
       <Message>{error}</Message>
+      {snapshot.desktop_notification_sharing !== false && (
       <Collapsible className="section-divider" onOpenChange={open => {
         if (open) requestApps();
       }}>
@@ -265,6 +266,7 @@ function SharingPeer({
           </div>
         </CollapsibleContent>
       </Collapsible>
+      )}
       <Collapsible className="section-divider">
         <CollapsibleTrigger asChild>
           <Button variant="ghost">Enter text manually</Button>

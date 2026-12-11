@@ -139,6 +139,9 @@ mod platform {
 }
 
 #[cfg(windows)]
+pub use platform::Com;
+
+#[cfg(windows)]
 mod platform {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::Manager;
@@ -168,7 +171,6 @@ mod platform {
 
     pub fn show(app: &tauri::AppHandle, title: &str, body: &str) -> Option<Handle> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = HSTRING::from(app.config().identifier.as_str());
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
         let tag = HSTRING::from(format!("{:08x}{:08x}", std::process::id(), sequence as u32));
         let xml = XmlDocument::new().ok()?;
@@ -194,20 +196,16 @@ mod platform {
                 Ok(())
             }))
             .ok()?;
-        ToastNotificationManager::CreateToastNotifierWithId(&id)
+        ToastNotificationManager::CreateToastNotifier()
             .ok()?
             .Show(&toast)
             .ok()?;
         Some(tag)
     }
 
-    pub fn close(tag: &Handle, app: &tauri::AppHandle) {
+    pub fn close(tag: &Handle, _: &tauri::AppHandle) {
         if let Ok(history) = ToastNotificationManager::History() {
-            let _ = history.RemoveGroupedTagWithId(
-                tag,
-                &HSTRING::from("Pingly"),
-                &HSTRING::from(app.config().identifier.as_str()),
-            );
+            let _ = history.RemoveGroupedTag(tag, &HSTRING::from("Pingly"));
         }
     }
 }

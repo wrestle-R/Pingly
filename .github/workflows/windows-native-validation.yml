@@ -9,9 +9,11 @@ on:
       - '.github/workflows/windows-native-validation.yml'
       - 'tauri/native/bridge.py'
       - 'tauri/native/prepare.py'
+      - 'tauri/native/provision-craft.py'
       - 'tauri/native/source.json'
       - 'tauri/native/stdio.cpp'
       - 'docs/releases/tools/test-native-stdio.py'
+      - 'docs/releases/tools/native_pair_fixture.py'
 
 permissions:
   contents: read
@@ -28,29 +30,8 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          # Craft detects an Android toolchain from these hosted-runner variables.
-          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK -ErrorAction SilentlyContinue
-          # Match the published 26.10 Windows/MSVC cache and its Qt 6.12.0 packages.
-          $craftRevision = 'a1156faaa0ab9cbe72575256831d0203a54f96cc'
-          $blueprintsRevision = '94f266956c5f8ec6618e6114f590681579f75c39'
-          $checkout = "$($env:SystemDrive)/pingly-craft-source"
           $root = "$($env:SystemDrive)/pingly-craft"
-          git init $checkout
-          git -C $checkout fetch --depth 1 https://github.com/KDE/craft.git $craftRevision
-          git -C $checkout checkout --detach FETCH_HEAD
-          $sources = @(
-            @{ Package = 'craft-core'; Repository = 'craft'; Revision = $craftRevision },
-            @{ Package = 'craft-blueprints-kde'; Repository = 'craft-blueprints-kde'; Revision = $blueprintsRevision }
-          )
-          foreach ($source in $sources) {
-            $recipe = "$checkout/blueprints/craft/$($source.Package)/$($source.Package).py"
-            $previous = 'https://invent.kde.org/packaging/' + $source.Repository + '.git|{ver}|'
-            $pinned = 'https://github.com/KDE/' + $source.Repository + '.git||' + $source.Revision
-            $contents = Get-Content $recipe -Raw
-            if (!$contents.Contains($previous)) { throw "Unexpected upstream recipe $recipe" }
-            Set-Content -Path $recipe -Value $contents.Replace($previous, $pinned) -Encoding utf8
-          }
-          python "$checkout/setup/CraftBootstrap.py" --prefix $root --localDev $checkout --use-defaults
+          python tauri/native/provision-craft.py $root
           & "$root/craft/craftenv.ps1"
           craft --install-deps kdeconnect-kde
       - name: Build Pingly's pinned native service

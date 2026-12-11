@@ -40,6 +40,7 @@ export interface FeatureSnapshot {
   history: Notice[];
   battery: Record<string, { level: number; charging: boolean }>;
   clipboard_available: boolean;
+  desktop_notification_sharing?: boolean;
   private_hidden: boolean;
   transfers: {
     id: string;
