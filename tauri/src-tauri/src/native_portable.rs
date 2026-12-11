@@ -138,11 +138,8 @@ mod platform {
     }
 
     pub fn probe_notification_delivery() -> Result<(), String> {
-        if !notify_rust::request_auth_blocking()
-            .map_err(|error| format!("macOS could not request notification permission: {error}"))?
-        {
-            return Err("macOS did not grant notification permission.".into());
-        }
+        // The real Settings command has just obtained authorization in this
+        // application instance. Verify the resulting OS delivery and removal.
         let handle = notification(
             "Pingly QA notification",
             "Synthetic notification delivery check",

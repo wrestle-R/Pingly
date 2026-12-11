@@ -109,29 +109,6 @@ if CommandLine.arguments.contains("--press") || CommandLine.arguments.contains("
 '''
 
 
-def probe_delivery(binary):
-    with tempfile.TemporaryDirectory(prefix="pingly-delivery-") as directory:
-        output, errors = Path(directory) / "stdout", Path(directory) / "stderr"
-        # Launch Services preserves the same app identity as the Settings UI.
-        # open's own status does not prove child success; require the marker
-        # emitted only after the Rust delivery AND removal assertions pass.
-        with subprocess.Popen([
-            "/usr/bin/open", "-n", "-W", "--stdout", str(output), "--stderr", str(errors),
-            "-a", str(binary.parents[2]), "--args", "--probe-notification-delivery",
-        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as launch:
-            try:
-                _, launch_errors = launch.communicate(timeout=90)
-                result = output.read_text() if output.exists() else ""
-                failure = errors.read_text() if errors.exists() else ""
-                if launch.returncode or "Pingly notification delivery and removal verified." not in result:
-                    raise RuntimeError("The Mac notification probe failed. " + (failure + launch_errors)[-2048:])
-            finally:
-                if launch.poll() is None:
-                    launch.kill()
-                    launch.wait(timeout=5)
-    print("Pingly's native notification reached Mac Notification Center and was removed.")
-
-
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     domain = f"gui/{os.getuid()}"
@@ -153,10 +130,12 @@ def main():
     spec = importlib.util.spec_from_file_location("window_probe", Path(__file__).with_name("test-desktop-window.py"))
     window = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(window)
-    # Keep a real, foreground Pingly application registered while its second
-    # process exercises the same bundle's notification API.
+    # The real Settings action grants permission and triggers the synthetic
+    # delivery/removal assertions in this same application instance.
     with tempfile.TemporaryDirectory(prefix="pingly-notification-") as temporary, subprocess.Popen(
-        ["/usr/bin/open", "-n", "-W", "-a", str(binary.parents[2])],
+        ["/usr/bin/open", "-n", "-W", "--stdout", str(Path(temporary) / "stdout"),
+         "--stderr", str(Path(temporary) / "stderr"), "-a", str(binary.parents[2]),
+         "--args", "--probe-notification-delivery"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as gui:
         automation = Path(temporary) / "allow-pingly"
@@ -198,17 +177,19 @@ exit(1)
                     time.sleep(.5)
                 else:
                     raise RuntimeError("The native Mac UI did not expose " + control)
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
+            deadline = time.monotonic() + 90
+            while gui.poll() is None and time.monotonic() < deadline:
                 subprocess.run([str(automation)], capture_output=True, timeout=10)
-                granted = subprocess.run([str(automation), "--expect", "Notification permission granted."], capture_output=True, timeout=10)
-                if granted.returncode == 0:
-                    print("Pingly's Settings screen confirmed notification permission.", flush=True)
-                    break
                 time.sleep(.5)
-            else:
-                raise RuntimeError("Pingly's Settings screen did not confirm notification permission.")
-            probe_delivery(binary)
+            if gui.poll() is None:
+                raise RuntimeError("The authorized Pingly app did not finish its notification probe.")
+            output, errors = Path(temporary) / "stdout", Path(temporary) / "stderr"
+            result = output.read_text() if output.exists() else ""
+            failure = errors.read_text() if errors.exists() else ""
+            if gui.returncode or "Pingly notification delivery and removal verified." not in result:
+                raise RuntimeError("The Mac notification probe failed. " + failure[-2048:])
+            print("Pingly's native notification reached Mac Notification Center and was removed.")
+
         except Exception as failure:
             destination = Path(os.environ.get("RUNNER_TEMP", temporary))
             subprocess.run(["/usr/sbin/screencapture", "-x", str(destination / "pingly-mac-notification.png")],

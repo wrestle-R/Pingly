@@ -387,12 +387,28 @@ async fn request_desktop_notification_permission(app: tauri::AppHandle) -> Resul
     return observe::request_permission(app).await;
     #[cfg(target_os = "macos")]
     {
-        let _ = app;
         return match tauri::async_runtime::spawn_blocking(notify_rust::request_auth_blocking)
             .await
             .map_err(|_| "Could not request macOS notification permission")?
         {
-            Ok(true) => Ok(()),
+            Ok(true) => {
+                // In QA mode, exercise delivery in the same authorized app
+                // instance. Normal launches never run this synthetic probe.
+                if std::env::args_os().any(|arg| arg == "--probe-notification-delivery") {
+                    let app = app.clone();
+                    std::thread::spawn(move || match native::probe_notification_delivery() {
+                        Ok(()) => {
+                            println!("Pingly notification delivery and removal verified.");
+                            app.exit(0);
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            app.exit(1);
+                        }
+                    });
+                }
+                Ok(())
+            }
             Ok(false) => Err("Allow Pingly notifications in macOS System Settings.".into()),
             Err(_) => Err("macOS could not request permission for this Pingly app.".into()),
         };
@@ -488,32 +504,6 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
-    #[cfg(target_os = "macos")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
-    {
-        // Notification authorization belongs to the launched application.
-        // Exercise the API with AppKit running, just as the normal app does.
-        let code = tauri::Builder::default()
-            .build(tauri::generate_context!())
-            .expect("Pingly notification probe failed to start")
-            .run_return(|app, event| {
-                if matches!(event, tauri::RunEvent::Ready) {
-                    let app = app.clone();
-                    std::thread::spawn(move || match native::probe_notification_delivery() {
-                        Ok(()) => {
-                            println!("Pingly notification delivery and removal verified.");
-                            app.exit(0);
-                        }
-                        Err(error) => {
-                            eprintln!("{error}");
-                            app.exit(1);
-                        }
-                    });
-                }
-            });
-        std::process::exit(code);
-    }
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--probe-notification-delivery"))
