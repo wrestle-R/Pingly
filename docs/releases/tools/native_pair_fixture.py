@@ -46,7 +46,7 @@ def expect_unknown_peer_rejected(identity):
         stream.sendall(transport_identity(identity))
         try:
             data = stream.recv(1)
-        except ConnectionResetError:
+        except (ConnectionAbortedError, ConnectionResetError):
             return
         if data:
             raise RuntimeError("Saved-pair port accepted an unknown peer")

@@ -60,6 +60,7 @@ jobs:
           Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           Set-Location $project
           $env:CMAKE_PREFIX_PATH = $root
+          # Match the build configuration of Craft's installed Windows libraries.
           $env:CMAKE_BUILD_TYPE = 'RelWithDebInfo'
           $manifest = Get-Content tauri/native/source.json -Raw | ConvertFrom-Json
           $source = Join-Path $env:RUNNER_TEMP 'pingly-native-upstream.tar.gz'
@@ -68,32 +69,13 @@ jobs:
           $daemon = 'tauri/target/native/build/bin/kdeconnectd.exe'
           if (!(Test-Path $daemon)) { throw 'Pingly native service executable was not built' }
           $testStart = Get-Date
-          $dumpFolder = Join-Path $env:RUNNER_TEMP 'pingly-crash'
-          New-Item -ItemType Directory -Path $dumpFolder | Out-Null
-          $dumpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\kdeconnectd.exe'
-          New-Item -Path $dumpKey -Force | Out-Null
-          New-ItemProperty -Path $dumpKey -Name DumpFolder -PropertyType ExpandString -Value $dumpFolder -Force | Out-Null
-          New-ItemProperty -Path $dumpKey -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
           try {
             python docs/releases/tools/test-native-stdio.py $daemon
           } catch {
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $testStart } -ErrorAction SilentlyContinue |
               Where-Object { $_.Properties[0].Value -eq 'kdeconnectd.exe' } |
               Select-Object -First 3 -ExpandProperty Message
-            $dump = Get-ChildItem $dumpFolder -Filter 'kdeconnectd.exe.*.dmp' | Select-Object -First 1
-            $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Debuggers/x64/cdb.exe'
-            if ($dump -and (Test-Path $debugger)) {
-              $symbols = (Resolve-Path 'tauri/target/native/build/bin').Path
-              $env:_NT_SYMBOL_PATH = "$symbols;srv*$env:RUNNER_TEMP/pingly-symbols*https://msdl.microsoft.com/download/symbols"
-              $env:_NT_EXECUTABLE_IMAGE_PATH = "$symbols;$root/bin"
-              & $debugger -z $dump.FullName -c '.ecxr; k; q'
-            } else {
-              Write-Output "Crash dump present: $([bool]$dump); Windows debugger present: $(Test-Path $debugger)"
-            }
             throw
-          } finally {
-            Remove-Item $dumpKey -ErrorAction SilentlyContinue
-            Remove-Item $dumpFolder -Recurse -ErrorAction SilentlyContinue
           }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:

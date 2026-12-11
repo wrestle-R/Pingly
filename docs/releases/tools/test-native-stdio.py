@@ -96,6 +96,7 @@ def verify_pairing(binary, env, directory, identity):
                 assert call("pairing", id=PEER, operation="unpair") == {"result": None}
                 assert read_packet(incoming, "kdeconnect.pair")["pair"] is False
             expect_unknown_peer_rejected(active)
+            assert call("paired_count") == {"result": 0}
         finally:
             watchdog.cancel()
             # Windows can also report a broken child pipe when close flushes it.
