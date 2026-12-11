@@ -39,7 +39,7 @@ jobs:
             Add-AppxPackage -Path $signed.FullName -ErrorAction Stop
             $package = Get-AppxPackage -Name 'io.github.wrestle-r.pingora'
             $installed = Join-Path $package.InstallLocation 'pingora-desktop.exe'
-            powershell.exe -NoProfile -File ./docs/releases/tools/test-windows-notification-permission.ps1 -Binary $installed
+            powershell.exe -NoProfile -File ./docs/releases/tools/test-windows-notification-permission.ps1 -Binary $installed -AppId "$($package.PackageFamilyName)!Pingly"
           } finally {
             Get-AppxPackage -Name 'io.github.wrestle-r.pingora' | ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName }
             Remove-Item "Cert:/CurrentUser/My/$($certificate.Thumbprint)" -ErrorAction SilentlyContinue

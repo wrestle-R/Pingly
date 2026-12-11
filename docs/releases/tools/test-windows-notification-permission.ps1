@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Binary)
+param([Parameter(Mandatory=$true)][string]$Binary, [Parameter(Mandatory=$true)][string]$AppId)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $scope = [System.Windows.Automation.TreeScope]::Descendants
@@ -18,7 +18,14 @@ function Press($Root, [string]$Name) {
   }
   return $false
 }
-$app = Start-Process -FilePath $Binary -PassThru
+Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\' + $AppId)
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
+do {
+  $app = Get-Process -Name pingora-desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Binary } | Select-Object -First 1
+  if ($app) { break }
+  Start-Sleep -Milliseconds 500
+} while ([DateTime]::UtcNow -lt $deadline)
+if (!$app) { throw 'The registered Windows application entry did not launch Pingly.' }
 try {
   $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
   $deadline = [DateTime]::UtcNow.AddSeconds(40)
