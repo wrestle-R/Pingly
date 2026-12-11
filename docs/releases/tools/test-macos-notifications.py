@@ -93,7 +93,7 @@ for process in NSWorkspace.shared.runningApplications {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
             let title = attribute(element, kAXTitleAttribute as CFString) as? String ?? ""
             let description = attribute(element, kAXDescriptionAttribute as CFString) as? String ?? ""
-            if (role == kAXButtonRole || role == kAXMenuItemRole) && (title == "Allow" || description == "Allow") {
+            if !CommandLine.arguments.contains("--diagnose") && (role == kAXButtonRole || role == kAXMenuItemRole) && (title == "Allow" || description == "Allow") {
                 if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                     print("Allowed the Pingly permission prompt")
                     exit(0)
@@ -144,6 +144,7 @@ if CommandLine.arguments.contains("--press") { exit(3) }
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
+    reuse_permission = "--reuse-permission" in sys.argv[2:]
     domain = f"gui/{os.getuid()}"
     for definition in Path("/System/Library/LaunchAgents").glob("*.plist"):
         config = plistlib.loads(definition.read_bytes())
@@ -183,7 +184,8 @@ def main():
             subprocess.run(["/usr/bin/swiftc", str(access), "-o", str(automation)], check=True, timeout=60)
             # Report the runner's automation permission independently of the
             # application's notification permission. Do not change TCC grants.
-            subprocess.run([str(automation)], check=False, timeout=10)
+            if not reuse_permission:
+                subprocess.run([str(automation)], check=False, timeout=10)
             locate = Path(temporary) / "application.swift"
             locate.write_text('''
 import AppKit
@@ -212,7 +214,8 @@ exit(1)
                     raise RuntimeError("The native Mac UI did not expose " + control)
             deadline = time.monotonic() + 90
             while gui.poll() is None and time.monotonic() < deadline:
-                subprocess.run([str(automation)], capture_output=True, timeout=10)
+                if not reuse_permission:
+                    subprocess.run([str(automation)], capture_output=True, timeout=10)
                 time.sleep(.5)
             if gui.poll() is None:
                 raise RuntimeError("The authorized Pingly app did not finish its notification probe.")
@@ -222,6 +225,8 @@ exit(1)
             if gui.returncode or "Pingly notification delivery and removal verified." not in result:
                 raise RuntimeError("The Mac notification probe failed. " + failure[-2048:])
             print("Pingly's native notification reached Mac Notification Center and was removed.")
+            if reuse_permission:
+                print("The OS permission survived an application restart without another grant.")
 
         except Exception as failure:
             destination = Path(os.environ.get("RUNNER_TEMP", temporary))

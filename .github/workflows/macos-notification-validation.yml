@@ -111,12 +111,17 @@ jobs:
           codesign --verify --deep --strict /Applications/Pingly.app
           lipo /Applications/Pingly.app/Contents/MacOS/pingora-desktop -verify_arch "$PINGLY_ARCH"
           python3 docs/releases/tools/test-macos-notifications.py /Applications/Pingly.app/Contents/MacOS/pingora-desktop
+      - name: Reopen Pingly and verify the saved OS permission
+        id: permission-restart
+        run: |
+          python3 docs/releases/tools/test-macos-notifications.py /Applications/Pingly.app/Contents/MacOS/pingora-desktop --reuse-permission
       - name: Retain the exact tested QA app
         if: always()
         env:
           PINGLY_ARCH: ${{ inputs.architecture }}
           PINGLY_NATIVE_RUN: ${{ inputs.candidate_run }}
           PINGLY_NOTIFICATION_OUTCOME: ${{ steps.notification.outcome }}
+          PINGLY_RESTART_OUTCOME: ${{ steps.permission-restart.outcome }}
           PINGLY_REBUILT: ${{ inputs.rebuild_app }}
           PINGLY_PRODUCER_SOURCE: ${{ steps.producer.outputs.source }}
         run: |
@@ -135,7 +140,9 @@ jobs:
                           native_package_run=parent.get('native_package_run', os.environ['PINGLY_NATIVE_RUN']),
                           base_artifact_run=os.environ['PINGLY_NATIVE_RUN'],
                           architecture=os.environ['PINGLY_ARCH'], ad_hoc_signed=True, notarized=False,
-                          notification_check_passed=os.environ['PINGLY_NOTIFICATION_OUTCOME'] == 'success',
+                          notification_check_passed=(os.environ['PINGLY_NOTIFICATION_OUTCOME'] == 'success' and os.environ['PINGLY_RESTART_OUTCOME'] == 'success'),
+                          delivery_check_passed=os.environ['PINGLY_NOTIFICATION_OUTCOME'] == 'success',
+                          permission_restart_passed=os.environ['PINGLY_RESTART_OUTCOME'] == 'success',
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
           (Path(os.environ['RUNNER_TEMP']) / 'pingly-notification-qa.json').write_text(json.dumps(manifest, indent=2) + '\n')
           PY
