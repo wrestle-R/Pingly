@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -27,6 +28,15 @@ def pin_recipes(craft):
             recipe,
             f"https://invent.kde.org/packaging/{repo}.git|{{ver}}|",
             f"https://github.com/KDE/{repo}.git||{revision}",
+        )
+    if sys.platform == "darwin" and platform.machine() == "x86_64":
+        # KDE's Intel cache contains an arm64 7zz. The pinned recipe can
+        # download the upstream x86_64 executable instead.
+        recipe = craft / "blueprints/dev-utils/7zip-base/7zip-base.py"
+        replace(
+            recipe,
+            "        super().__init__(**kwargs)",
+            "        super().__init__(**kwargs)\n        self.subinfo.options.package.disableBinaryCache = True",
         )
 
 
