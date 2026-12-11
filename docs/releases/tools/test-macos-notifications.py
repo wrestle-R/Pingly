@@ -159,8 +159,15 @@ def main():
             subprocess.run(["launchctl", "bootstrap", domain, str(definition)], check=True, timeout=10)
     # Hosted Mac sessions can omit Notification Center. usernoted cannot
     # present the normal permission alert or deliver a banner without it.
-    subprocess.run(["/usr/bin/open", "-a", "/System/Library/CoreServices/NotificationCenter.app"],
-                   check=True, timeout=20)
+    for attempt in range(2):
+        center = subprocess.run(["/usr/bin/open", "-a", "/System/Library/CoreServices/NotificationCenter.app"],
+                                capture_output=True, text=True, timeout=20)
+        if center.returncode == 0:
+            break
+        if attempt or "error -600" not in center.stderr:
+            raise RuntimeError("Could not start Notification Center: " + center.stderr.strip())
+        print("Notification Center is still starting; retrying its launch once.", flush=True)
+        time.sleep(5)
     spec = importlib.util.spec_from_file_location("window_probe", Path(__file__).with_name("test-desktop-window.py"))
     window = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(window)
