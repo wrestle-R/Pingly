@@ -34,7 +34,8 @@ jobs:
           root="$RUNNER_TEMP/pingly-craft"
           python3 tauri/native/provision-craft.py "$root"
           source "$root/craft/craftenv.sh"
-          craft --install-deps kdeconnect-kde
+          # KIO's directory-listing tests reference its Linux D-Bus interface on macOS.
+          craft --options kde/frameworks/tier3/kio.buildTests=False --install-deps kdeconnect-kde
       - name: Build and run Pingly's pinned native service
         shell: bash
         run: |
