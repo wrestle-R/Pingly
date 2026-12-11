@@ -58,7 +58,7 @@ for process in NSWorkspace.shared.runningApplications {
             let description = attribute(element, kAXDescriptionAttribute as CFString) as? String ?? ""
             if role == kAXButtonRole && (title == "Allow" || description == "Allow") {
                 if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
-                    print("Allowed the Pingly notification prompt")
+                    print("Allowed the Pingly permission prompt")
                     exit(0)
                 }
             }
@@ -104,6 +104,10 @@ def probe_delivery(binary, automation):
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
+    # Hosted Mac sessions can omit Notification Center. usernoted cannot
+    # present the normal permission alert or deliver a banner without it.
+    subprocess.run(["/usr/bin/open", "-a", "/System/Library/CoreServices/NotificationCenter.app"],
+                   check=True, timeout=20)
     spec = importlib.util.spec_from_file_location("window_probe", Path(__file__).with_name("test-desktop-window.py"))
     window = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(window)
