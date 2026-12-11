@@ -58,15 +58,40 @@ for process in NSWorkspace.shared.runningApplications {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
             let title = attribute(element, kAXTitleAttribute as CFString) as? String ?? ""
             let description = attribute(element, kAXDescriptionAttribute as CFString) as? String ?? ""
-            if role == kAXButtonRole && (title == "Allow" || description == "Allow") {
+            if (role == kAXButtonRole || role == kAXMenuItemRole) && (title == "Allow" || description == "Allow") {
                 if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                     print("Allowed the Pingly permission prompt")
                     exit(0)
                 }
             }
         }
+        if name.contains("Notification") && !CommandLine.arguments.contains("--diagnose") {
+            for element in elements where label(element).contains("Pingly") && label(element).contains("Notifications") {
+                let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
+                guard role == kAXGroupRole else { continue }
+                // Permission banners reveal their action controls on hover.
+                if let position = attribute(element, kAXPositionAttribute as CFString),
+                   let dimensions = attribute(element, kAXSizeAttribute as CFString),
+                   CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(dimensions) == AXValueGetTypeID() {
+                    var point = CGPoint.zero
+                    var size = CGSize.zero
+                    AXValueGetValue(position as! AXValue, .cgPoint, &point)
+                    AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
+                    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                            mouseCursorPosition: CGPoint(x: point.x + size.width - 20, y: point.y + size.height / 2),
+                            mouseButton: .left)?.post(tap: .cghidEventTap)
+                }
+                for option in descendants(element) where label(option).trimmingCharacters(in: .whitespacesAndNewlines) == "Options" {
+                    _ = AXUIElementPerformAction(option, kAXPressAction as CFString)
+                }
+                break
+            }
+        }
         if CommandLine.arguments.contains("--diagnose") {
-            print("Pingly window in \(name): " + elements.map { label($0) }.filter { !$0.isEmpty }.joined(separator: " | "))
+            print("Pingly window in \(name): " + elements.map {
+                let role = attribute($0, kAXRoleAttribute as CFString) as? String ?? ""
+                return role + ":" + label($0)
+            }.joined(separator: " | "))
         }
     }
 }
