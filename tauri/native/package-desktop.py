@@ -71,8 +71,9 @@ def windows_runtime(craft, daemon, native):
         deploy(source, destination)
 
 
-def mac_runtime(craft, daemon, native):
-    plugins = native / "plugins/tls"
+def mac_runtime(craft, daemon, contents):
+    libraries = contents / "Frameworks"
+    plugins = contents / "PlugIns/tls"
     binaries = {}
     system_roots = ("/usr/lib/", "/System/Library/")
 
@@ -109,7 +110,7 @@ def mac_runtime(craft, daemon, native):
             if reference.startswith(system_roots):
                 continue
             dependency = resolve(reference, source)
-            installed = deploy(dependency, native / "lib" / dependency.name, True)
+            installed = deploy(dependency, libraries / dependency.name, True)
             relative = os.path.relpath(installed, destination.parent)
             changes.extend(["-change", reference, f"@loader_path/{relative}"])
         if library:
@@ -119,11 +120,11 @@ def mac_runtime(craft, daemon, native):
         run("codesign", "--force", "--sign", "-", destination)
         return destination
 
-    deploy(daemon, native / "kdeconnectd")
+    deploy(daemon, contents / "Helpers/kdeconnectd")
     plugin = tls_plugin(craft, "libqopensslbackend.dylib")
     deploy(plugin, plugins / plugin.name)
     for name in ("libssl.3.dylib", "libcrypto.3.dylib"):
-        deploy(craft / "lib" / name, native / "lib" / name, True)
+        deploy(craft / "lib" / name, libraries / name, True)
 
 
 def stage(args):
@@ -133,14 +134,20 @@ def stage(args):
     if sys.platform == "win32":
         app_name = "pingora-desktop.exe"
         binary_dir = output
+        native = binary_dir / "native"
+        resources = native
     else:
         app_name = "pingora-desktop"
         bundle = output / "Pingly.app"
-        binary_dir = bundle / "Contents/MacOS"
-        (bundle / "Contents/Resources").mkdir(parents=True)
+        contents = bundle / "Contents"
+        binary_dir = contents / "MacOS"
+        native = contents / "Helpers"
+        resources = contents / "Resources"
+        binary_dir.mkdir(parents=True)
+        resources.mkdir()
         icons = TAURI / "icons/icon.icns"
-        shutil.copy2(icons, bundle / "Contents/Resources/icon.icns")
-        (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        shutil.copy2(icons, resources / "icon.icns")
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleExecutable": app_name,
             "CFBundleIconFile": "icon.icns",
             "CFBundleIdentifier": "io.github.wrestle-r.pingora",
@@ -152,13 +159,12 @@ def stage(args):
             "NSLocalNetworkUsageDescription": "Pingly finds and connects to your paired phone on your local network.",
             "NSHighResolutionCapable": True,
         }))
-    native = binary_dir / "native"
-    native.mkdir(parents=True)
-    (native / "qt.conf").write_text("[Paths]\nPrefix=.\nPlugins=plugins\nLibraries=lib\n")
+    native.mkdir()
     shutil.copy2(args.app, binary_dir / app_name)
     shutil.copy2(args.helper, native / args.helper.name)
-    shutil.copy2(ROOT.parent / "COPYING", native / "COPYING")
+    shutil.copy2(ROOT.parent / "COPYING", resources / "COPYING")
     if sys.platform == "win32":
+        (native / "qt.conf").write_text("[Paths]\nPrefix=.\nPlugins=plugins\nLibraries=lib\n")
         windows_runtime(args.craft, args.daemon, native)
         assets = ROOT / "windows"
         for asset in assets.glob("*.png"):
@@ -166,7 +172,7 @@ def stage(args):
         template = (assets / "AppxManifest.xml").read_text()
         (output / "AppxManifest.xml").write_text(template.replace('Version="0.1.18.0"', f'Version="{version}.0"'))
     else:
-        mac_runtime(args.craft, args.daemon, native)
+        mac_runtime(args.craft, args.daemon, contents)
         run("codesign", "--force", "--sign", "-", native / args.helper.name)
         run("codesign", "--force", "--sign", "-", bundle)
 

@@ -147,11 +147,16 @@ int runPinglyStdio(int argc, char **argv)
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("pingora.daemon"));
     const QDir executable(QCoreApplication::applicationDirPath());
-    if (executable.exists(QStringLiteral("plugins/tls"))) {
-        QCoreApplication::setLibraryPaths({executable.filePath(QStringLiteral("plugins"))});
+#ifdef Q_OS_MACOS
+    const QDir plugins(executable.filePath(QStringLiteral("../PlugIns")));
+#else
+    const QDir plugins(executable.filePath(QStringLiteral("plugins")));
+#endif
+    if (plugins.exists(QStringLiteral("tls"))) {
+        QCoreApplication::setLibraryPaths({plugins.absolutePath()});
 #ifdef Q_OS_MACOS
         // Qt's OpenSSL backend consults this during its runtime library search.
-        qputenv("DYLD_LIBRARY_PATH", QFile::encodeName(executable.filePath(QStringLiteral("lib"))));
+        qputenv("DYLD_LIBRARY_PATH", QFile::encodeName(executable.filePath(QStringLiteral("../Frameworks"))));
 #endif
     }
     // QCoreApplication decodes process arguments without losing Windows file names.

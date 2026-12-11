@@ -41,10 +41,7 @@ impl Service {
         } else {
             "kdeconnectd"
         };
-        let executable = std::env::current_exe()
-            .map_err(|_| UNAVAILABLE)?
-            .with_file_name("native")
-            .join(name);
+        let executable = crate::native_helper_path(name).map_err(|_| UNAVAILABLE)?;
         let executable = if !executable.is_file() && cfg!(debug_assertions) {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../target/native/build/bin")

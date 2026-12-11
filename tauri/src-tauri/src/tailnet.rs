@@ -92,10 +92,7 @@ impl Tailnet {
         } else {
             "pingly-tailnet"
         };
-        let mut executable = std::env::current_exe()
-            .map_err(|_| ERROR)?
-            .with_file_name("native")
-            .join(name);
+        let mut executable = crate::native_helper_path(name).map_err(|_| ERROR)?;
         if !executable.is_file() && cfg!(debug_assertions) {
             executable = PathBuf::from(env!("PINGLY_BUILT_TAILNET_HELPER"));
         }

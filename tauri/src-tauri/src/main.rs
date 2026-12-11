@@ -22,6 +22,15 @@ mod transfers;
 #[cfg(target_os = "linux")]
 mod updates;
 
+fn native_helper_path(name: &str) -> std::io::Result<std::path::PathBuf> {
+    let directory = if cfg!(target_os = "macos") {
+        "../Helpers"
+    } else {
+        "native"
+    };
+    Ok(std::env::current_exe()?.with_file_name(directory).join(name))
+}
+
 #[derive(Serialize)]
 struct Health {
     bundled_ui: bool,
