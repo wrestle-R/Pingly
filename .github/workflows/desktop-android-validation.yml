@@ -19,9 +19,14 @@ jobs:
       matrix:
         include:
           - os: windows-2025
+            android_api: 35
             desktop_run: 48749596420
             artifact: pingly-windows-x64-unsigned
           - os: macos-15-intel
+            # The standard Intel Mac clamps the nested emulator to one vCPU;
+            # API35 System UI ANRs before Pingly can launch. API28 verifies
+            # actual interop; API35/36 remain qualified on Windows/Linux.
+            android_api: 28
             desktop_run: 48749596551
             artifact: pingly-macos-x86_64-adhoc
     runs-on: ${{ matrix.os }}
@@ -108,7 +113,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then pingly_python=python3; fi
           "$pingly_python" docs/releases/tools/run-hosted-android.py --daemon "$PINGLY_TEST_DAEMON" \
             --fixture "$PINGLY_TEST_FIXTURE" --apk-directory "$RUNNER_TEMP/pingly-android" \
-            --ui-driver "$RUNNER_TEMP/pingly-ui-driver/pingly-ui-driver.apk"
+            --ui-driver "$RUNNER_TEMP/pingly-ui-driver/pingly-ui-driver.apk" --api '${{ matrix.android_api }}'
       - name: Unmount the Mac image
         if: always() && runner.os == 'macOS'
         shell: bash

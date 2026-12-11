@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--apk-directory", type=Path, required=True)
     parser.add_argument("--ui-driver", type=Path)
+    parser.add_argument("--api", type=int, choices=[28, 35], default=35)
     args = parser.parse_args()
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     windows = os.name == "nt"
@@ -28,7 +29,7 @@ def main():
         raise RuntimeError("The runner did not install the Android command line tools")
     # Pingly does not require Play services. AOSP avoids unrelated Google
     # startup work competing with UiAutomator on the hosted Intel Mac.
-    image = "system-images;android-35;default;x86_64"
+    image = f"system-images;android-{args.api};default;x86_64"
     subprocess.run([manager, "emulator", "platform-tools", image], input=b"y\n" * 100, check=True, timeout=900)
     subprocess.run([avds, "create", "avd", "--force", "--name", "PinglyInterop", "--package", image, "--device", "pixel_2"],
                    input=b"no\n", check=True, timeout=120)
