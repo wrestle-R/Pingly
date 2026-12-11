@@ -52,6 +52,7 @@ jobs:
           esac
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_branch)" = qa/pingly-embedded-tailnet
           source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
           tauri_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source" --jq '.tree[] | select(.path == "tauri") | .sha')"
           for directory in native; do
             candidate="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$tauri_tree" --jq ".tree[] | select(.path == \"$directory\") | .sha")"
@@ -116,6 +117,8 @@ jobs:
           PINGLY_ARCH: ${{ inputs.architecture }}
           PINGLY_NATIVE_RUN: ${{ inputs.candidate_run }}
           PINGLY_NOTIFICATION_OUTCOME: ${{ steps.notification.outcome }}
+          PINGLY_REBUILT: ${{ inputs.rebuild_app }}
+          PINGLY_PRODUCER_SOURCE: ${{ steps.producer.outputs.source }}
         run: |
           if [ ! -d /Applications/Pingly.app ]; then exit 0; fi
           codesign --verify --deep --strict /Applications/Pingly.app
@@ -124,7 +127,13 @@ jobs:
           import hashlib, json, os
           from pathlib import Path
           binary = Path('/Applications/Pingly.app/Contents/MacOS/pingora-desktop')
-          manifest = dict(source_commit=os.environ['GITHUB_SHA'], native_package_run=os.environ['PINGLY_NATIVE_RUN'],
+          parent_file = Path(os.environ['RUNNER_TEMP']) / 'pingly-image/pingly-notification-qa.json'
+          parent = json.loads(parent_file.read_text()) if parent_file.exists() else {}
+          app_source = (os.environ['GITHUB_SHA'] if os.environ['PINGLY_REBUILT'] == 'true' else
+                        parent.get('app_source_commit', parent.get('source_commit', os.environ['PINGLY_PRODUCER_SOURCE'])))
+          manifest = dict(controller_commit=os.environ['GITHUB_SHA'], app_source_commit=app_source,
+                          native_package_run=parent.get('native_package_run', os.environ['PINGLY_NATIVE_RUN']),
+                          base_artifact_run=os.environ['PINGLY_NATIVE_RUN'],
                           architecture=os.environ['PINGLY_ARCH'], ad_hoc_signed=True, notarized=False,
                           notification_check_passed=os.environ['PINGLY_NOTIFICATION_OUTCOME'] == 'success',
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
