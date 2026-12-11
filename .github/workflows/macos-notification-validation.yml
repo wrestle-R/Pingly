@@ -28,7 +28,7 @@ jobs:
   notification:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,6 +81,23 @@ jobs:
         with:
           go-version-file: tauri/native/tailnet/go.mod
           cache-dependency-path: tauri/native/tailnet/go.sum
+      - name: Fingerprint the Mac build toolchain
+        id: rust-toolchain
+        if: inputs.rebuild_app
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, subprocess
+          versions = subprocess.check_output(['rustc', '-vV']) + subprocess.check_output(['xcodebuild', '-version'])
+          print('key=' + hashlib.sha256(versions).hexdigest())
+          PY
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.0.5
+        if: inputs.rebuild_app
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tauri/src-tauri/target
+          key: pingly-mac-notification-${{ inputs.architecture }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('tauri/src-tauri/Cargo.lock', 'tauri/native/tailnet/go.mod', 'tauri/native/tailnet/go.sum') }}
       - name: Rebuild the app with matching packaged native helpers
         if: inputs.rebuild_app
         run: |
