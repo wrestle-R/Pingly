@@ -34,21 +34,38 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the producer workflow
+        id: producer
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          PINGLY_ARCH: ${{ inputs.architecture }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .path)" = .github/workflows/macos-native-validation.yml
+          workflow="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .path)"
+          case "$workflow" in
+            .github/workflows/macos-native-validation.yml)
+              echo kind=native >> "$GITHUB_OUTPUT"
+              echo "artifact=pingly-macos-$PINGLY_ARCH-adhoc" >> "$GITHUB_OUTPUT" ;;
+            .github/workflows/macos-notification-validation.yml)
+              echo kind=app >> "$GITHUB_OUTPUT"
+              echo "artifact=pingly-macos-$PINGLY_ARCH-notification-qa" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_branch)" = qa/pingly-embedded-tailnet
-          if [ '${{ inputs.rebuild_app }}' = true ]; then
-            source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)"
-            tauri_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source" --jq '.tree[] | select(.path == "tauri") | .sha')"
-            native_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$tauri_tree" --jq '.tree[] | select(.path == "native") | .sha')"
-            test "$native_tree" = "$(git rev-parse HEAD:tauri/native)"
+          source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq .head_sha)"
+          tauri_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source" --jq '.tree[] | select(.path == "tauri") | .sha')"
+          for directory in native; do
+            candidate="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$tauri_tree" --jq ".tree[] | select(.path == \"$directory\") | .sha")"
+            test "$candidate" = "$(git rev-parse "HEAD:tauri/$directory")"
+          done
+          if [ '${{ inputs.rebuild_app }}' != true ]; then
+            for directory in src-tauri frontend; do
+              candidate="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$tauri_tree" --jq ".tree[] | select(.path == \"$directory\") | .sha")"
+              test "$candidate" = "$(git rev-parse "HEAD:tauri/$directory")"
+            done
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: pingly-macos-${{ inputs.architecture }}-adhoc
+          name: ${{ steps.producer.outputs.artifact }}
           run-id: ${{ inputs.candidate_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pingly-image
@@ -70,15 +87,22 @@ jobs:
           npm --prefix tauri/frontend run build
           cargo build --manifest-path tauri/src-tauri/Cargo.toml --locked --release --features custom-protocol
       - name: Mount and test native notification delivery
+        id: notification
         env:
           PINGLY_ARCH: ${{ inputs.architecture }}
+          PINGLY_CANDIDATE_KIND: ${{ steps.producer.outputs.kind }}
         run: |
-          mount="$RUNNER_TEMP/pingly-mounted"
-          python3 docs/releases/tools/mount-macos-image.py "$RUNNER_TEMP/pingly-image/Pingly-macos-$PINGLY_ARCH.dmg" "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          codesign --verify --deep --strict "$mount/Pingly.app"
-          lipo "$mount/Pingly.app/Contents/MacOS/pingora-desktop" -verify_arch "$PINGLY_ARCH"
-          ditto "$mount/Pingly.app" /Applications/Pingly.app
+          if [ "$PINGLY_CANDIDATE_KIND" = native ]; then
+            mount="$RUNNER_TEMP/pingly-mounted"
+            python3 docs/releases/tools/mount-macos-image.py "$RUNNER_TEMP/pingly-image/Pingly-macos-$PINGLY_ARCH.dmg" "$mount"
+            trap 'hdiutil detach "$mount"' EXIT
+            codesign --verify --deep --strict "$mount/Pingly.app"
+            lipo "$mount/Pingly.app/Contents/MacOS/pingora-desktop" -verify_arch "$PINGLY_ARCH"
+            ditto "$mount/Pingly.app" /Applications/Pingly.app
+          else
+            ditto -x -k "$RUNNER_TEMP/pingly-image/Pingly-macos-$PINGLY_ARCH-notification-qa.zip" "$RUNNER_TEMP/pingly-restored"
+            ditto "$RUNNER_TEMP/pingly-restored/Pingly.app" /Applications/Pingly.app
+          fi
           if [ '${{ inputs.rebuild_app }}' = true ]; then
             cp tauri/src-tauri/target/release/pingora-desktop /Applications/Pingly.app/Contents/MacOS/pingora-desktop
             codesign --force --sign - /Applications/Pingly.app
@@ -87,10 +111,14 @@ jobs:
           lipo /Applications/Pingly.app/Contents/MacOS/pingora-desktop -verify_arch "$PINGLY_ARCH"
           python3 docs/releases/tools/test-macos-notifications.py /Applications/Pingly.app/Contents/MacOS/pingora-desktop
       - name: Retain the exact tested QA app
+        if: always()
         env:
           PINGLY_ARCH: ${{ inputs.architecture }}
           PINGLY_NATIVE_RUN: ${{ inputs.candidate_run }}
+          PINGLY_NOTIFICATION_OUTCOME: ${{ steps.notification.outcome }}
         run: |
+          if [ ! -d /Applications/Pingly.app ]; then exit 0; fi
+          codesign --verify --deep --strict /Applications/Pingly.app
           ditto -c -k --keepParent /Applications/Pingly.app "$RUNNER_TEMP/Pingly-macos-$PINGLY_ARCH-notification-qa.zip"
           python3 - <<'PY'
           import hashlib, json, os
@@ -98,16 +126,18 @@ jobs:
           binary = Path('/Applications/Pingly.app/Contents/MacOS/pingora-desktop')
           manifest = dict(source_commit=os.environ['GITHUB_SHA'], native_package_run=os.environ['PINGLY_NATIVE_RUN'],
                           architecture=os.environ['PINGLY_ARCH'], ad_hoc_signed=True, notarized=False,
+                          notification_check_passed=os.environ['PINGLY_NOTIFICATION_OUTCOME'] == 'success',
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
           (Path(os.environ['RUNNER_TEMP']) / 'pingly-notification-qa.json').write_text(json.dumps(manifest, indent=2) + '\n')
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: pingly-macos-${{ inputs.architecture }}-notification-qa
           path: |
             ${{ runner.temp }}/Pingly-macos-${{ inputs.architecture }}-notification-qa.zip
             ${{ runner.temp }}/pingly-notification-qa.json
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
