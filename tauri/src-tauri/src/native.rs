@@ -25,7 +25,7 @@ pub enum Command {
 #[derive(Clone)]
 struct Entry {
     id: u32,
-    notice: Notice,
+    notice: Arc<Notice>,
     revealed: bool,
     open: bool,
     retiring: bool,
@@ -109,6 +109,68 @@ fn close(bus: &Connection, id: u32) -> bool {
         )
         .method_call("org.freedesktop.Notifications", "CloseNotification", (id,));
     result.is_ok()
+}
+
+fn poll_notifications(
+    bus: &Connection,
+    entries: &Mutex<BTreeMap<String, Entry>>,
+    privacy_check: &mut std::time::Instant,
+    visibility_for: impl Fn(&str) -> Option<bool>,
+) {
+    let _ = bus.process(Duration::from_millis(100));
+    if privacy_check.elapsed() >= Duration::from_millis(500) {
+        *privacy_check = std::time::Instant::now();
+        let snapshot = entries.lock().map(|m| m.clone()).unwrap_or_default();
+        let open = !snapshot.is_empty() && crate::runtime::unlocked();
+        for (key, entry) in snapshot {
+            let visibility = visibility_for(&entry.notice.peer);
+            let reveal = visibility.is_some_and(|show_locked| show_locked || open);
+            if entry.retiring || visibility.is_none() {
+                if close(bus, entry.id) {
+                    if let Ok(mut m) = entries.lock() {
+                        m.remove(&key);
+                    }
+                }
+            } else if reveal != entry.revealed || open != entry.open {
+                match notify(bus, entry.id, &entry.notice, reveal, open, true) {
+                    Ok(id) if id == entry.id => {
+                        if let Ok(mut m) = entries.lock() {
+                            if let Some(current) = m.get_mut(&key) {
+                                current.revealed = reveal;
+                                current.open = open;
+                            }
+                        }
+                    }
+                    // Do not resurrect expired notifications during privacy refresh.
+                    Ok(id) => {
+                        if close(bus, id) {
+                            if let Ok(mut m) = entries.lock() {
+                                m.remove(&key);
+                            }
+                        } else if let Ok(mut m) = entries.lock() {
+                            if let Some(current) = m.get_mut(&key) {
+                                current.id = id;
+                                current.retiring = true;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        // Retain failed-close entries so the next pass retries instead
+                        // of forgetting a possibly visible preview on a sick daemon.
+                        if close(bus, entry.id) {
+                            if let Ok(mut m) = entries.lock() {
+                                m.remove(&key);
+                            }
+                        } else if let Ok(mut m) = entries.lock() {
+                            if let Some(current) = m.get_mut(&key) {
+                                current.retiring = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn start(runtime: Arc<Runtime>, app: tauri::AppHandle) -> SyncSender<Command> {
@@ -254,7 +316,7 @@ pub fn start(runtime: Arc<Runtime>, app: tauri::AppHandle) -> SyncSender<Command
                                     key,
                                     Entry {
                                         id,
-                                        notice,
+                                        notice: Arc::new(notice),
                                         revealed: reveal,
                                         open,
                                         retiring: false,
@@ -324,60 +386,9 @@ pub fn start(runtime: Arc<Runtime>, app: tauri::AppHandle) -> SyncSender<Command
                     .spawn()
                     .ok();
             }
-            let _ = bus.process(Duration::from_millis(100));
-            if privacy_check.elapsed() >= Duration::from_millis(500) {
-                privacy_check = std::time::Instant::now();
-                let snapshot = entries.lock().map(|m| m.clone()).unwrap_or_default();
-                let open = !snapshot.is_empty() && crate::runtime::unlocked();
-                for (key, entry) in snapshot {
-                    let visibility = runtime.notification_visibility(&entry.notice.peer);
-                    let reveal = visibility.is_some_and(|show_locked| show_locked || open);
-                    if entry.retiring || visibility.is_none() {
-                        if close(&bus, entry.id) {
-                            if let Ok(mut m) = entries.lock() {
-                                m.remove(&key);
-                            }
-                        }
-                    } else if reveal != entry.revealed || open != entry.open {
-                        match notify(&bus, entry.id, &entry.notice, reveal, open, true) {
-                            Ok(id) if id == entry.id => {
-                                if let Ok(mut m) = entries.lock() {
-                                    if let Some(current) = m.get_mut(&key) {
-                                        current.revealed = reveal;
-                                        current.open = open;
-                                    }
-                                }
-                            }
-                            // Do not resurrect expired notifications during privacy refresh.
-                            Ok(id) => {
-                                if close(&bus, id) {
-                                    if let Ok(mut m) = entries.lock() {
-                                        m.remove(&key);
-                                    }
-                                } else if let Ok(mut m) = entries.lock() {
-                                    if let Some(current) = m.get_mut(&key) {
-                                        current.id = id;
-                                        current.retiring = true;
-                                    }
-                                }
-                            }
-                            Err(_) => {
-                                // Retain failed-close entries so the next pass retries instead
-                                // of forgetting a possibly visible preview on a sick daemon.
-                                if close(&bus, entry.id) {
-                                    if let Ok(mut m) = entries.lock() {
-                                        m.remove(&key);
-                                    }
-                                } else if let Ok(mut m) = entries.lock() {
-                                    if let Some(current) = m.get_mut(&key) {
-                                        current.retiring = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            poll_notifications(&bus, &entries, &mut privacy_check, |peer| {
+                runtime.notification_visibility(peer)
+            });
         }
         if let Some(mut child) = ringing.take() {
             child.kill().ok();
@@ -407,6 +418,38 @@ mod tests {
     fn notice() -> Notice {
         serde_json::from_value(serde_json::json!({"peer":"synthetic","source":"one","version":"v1","app":"test","conversation":"thread","sender":"<sender>","title":"Private title","body":"Secret & <b>markup</b>","received":1,"read":true})).unwrap()
     }
+    #[test]
+    #[ignore = "requires the private bus in tests/private_visibility.py"]
+    fn visibility_fixture() {
+        assert_eq!(std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap(), "test");
+        let bus = Connection::new_session().unwrap();
+        let mut id = 0;
+        for _ in std::io::stdin().lines() {
+            let open = crate::runtime::unlocked();
+            id = notify(&bus, id, &notice(), open, open, id != 0).unwrap();
+            println!("delivered");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the private bus in tests/private_visibility.py"]
+    fn periodic_fixture() {
+        assert_eq!(std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap(), "test");
+        let bus = Connection::new_session().unwrap();
+        let notice = Arc::new(notice());
+        assert!(crate::runtime::unlocked());
+        let id = notify(&bus, 0, &notice, true, true, false).unwrap();
+        let entry = Entry { id, notice, revealed: true, open: true, retiring: false };
+        let entries = Mutex::new(BTreeMap::from([("fixture".into(), entry)]));
+        let mut clock = std::time::Instant::now();
+        let start = clock;
+        while !entries.lock().unwrap().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(12));
+            poll_notifications(&bus, &entries, &mut clock, |_| Some(false));
+        }
+        assert!(start.elapsed() >= Duration::from_secs(2));
+    }
+
     #[test]
     fn native_daemon_receives_private_bus_replacements_and_close() {
         use dbus::channel::{Channel, MatchingReceiver, Sender};
