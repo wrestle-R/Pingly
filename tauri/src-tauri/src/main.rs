@@ -12,6 +12,8 @@ mod native;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(windows, path = "observe_windows.rs")]
 mod observe;
+#[cfg(target_os = "linux")]
+mod privacy;
 mod runtime;
 #[cfg_attr(not(target_os = "linux"), path = "service_portable.rs")]
 mod service;

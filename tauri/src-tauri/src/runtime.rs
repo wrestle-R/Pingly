@@ -1287,21 +1287,8 @@ pub(crate) fn unlocked() -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     if desktop.contains("hyprland") {
-        let state = crate::slumber_status();
-        if !state.available || state.secure {
+        if !crate::privacy::hypr_open() {
             return false;
-        }
-        if let Ok(entries) = fs::read_dir("/proc") {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-                    if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
-                        if matches!(comm.trim(), "hyprlock" | "swaylock") {
-                            return false;
-                        }
-                    }
-                }
-            }
         }
     } else if desktop.contains("gnome") || desktop.contains("kde") || desktop.contains("plasma") {
         let Ok(connection) = dbus::blocking::Connection::new_session() else {
@@ -1329,16 +1316,7 @@ pub(crate) fn unlocked() -> bool {
     } else {
         return false;
     }
-    let Some(session) = std::env::var_os("XDG_SESSION_ID") else {
-        return false;
-    };
-    std::process::Command::new("/usr/bin/timeout")
-        .args(["2s", "/usr/bin/loginctl", "show-session"])
-        .arg(session)
-        .args(["--property=LockedHint", "--value"])
-        .output()
-        .ok()
-        .is_some_and(|o| o.status.success() && o.stdout == b"no\n")
+    crate::privacy::session_open()
 }
 
 #[cfg(not(target_os = "linux"))]
