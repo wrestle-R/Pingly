@@ -104,7 +104,23 @@ fn slumber_status() -> Slumber {
     }
 }
 
+// Cache only the method signature. A lock decision always requires a fresh reply.
 fn slumber_lid_control() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let Ok(mut cache) = CACHE.lock() else { return false };
+    if let Some((at, supported)) = *cache {
+        if at.elapsed() < Duration::from_secs(if supported { 60 } else { 5 }) {
+            return supported;
+        }
+    }
+    let supported = probe_lid_control();
+    *cache = Some((Instant::now(), supported));
+    supported
+}
+
+fn probe_lid_control() -> bool {
     let Some(home) = std::env::var_os("HOME") else {
         return false;
     };
