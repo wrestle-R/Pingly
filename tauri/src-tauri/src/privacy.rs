@@ -21,7 +21,7 @@ fn shell_open(socket: &mut UnixStream) -> io::Result<bool> {
     socket.write_all(b"check\n")?;
     let mut byte = [0];
     socket.read_exact(&mut byte)?;
-    Ok(byte == [b'1'])
+    Ok(byte == *b"1")
 }
 
 fn compositor_open(path: &Path) -> io::Result<bool> {
