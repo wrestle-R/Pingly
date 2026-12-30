@@ -28,6 +28,17 @@ const manrope = localFont({
   display: "swap",
 });
 export const metadata: Metadata = {
+  openGraph: {
+    type: "website",
+    siteName: "Pingly",
+    images: [{
+      url: "https://pingly-seven.vercel.app/share.png",
+      width: 1200,
+      height: 630,
+      alt: "Pingly · Sharing between Android and Linux",
+    }],
+  },
+  twitter: { card: "summary_large_image" },
   title: {
     default: "Pingly · A little closer, across devices",
     template: "%s · Pingly",
